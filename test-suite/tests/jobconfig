@@ -252,6 +252,13 @@ program = WANNIER90_CUBE
 inputs_args = ('gaas.win', '')
 output = gaas_00001.cube
 
+# Graphene, PDWF with automatic multi-Otsu projectability thresholds
+[testw90_graphene_dis_proj_auto]
+# looser omegaI/omegaOD: they differ from the benchmark by ~1e-6 in parallel runs
+program = WANNIER90_PROJ_AUTO_WOUT_OK
+inputs_args = ('graphene.win', '')
+output = graphene.wout
+
 # Graphene, PDWF
 [testw90_graphene_pdwf]
 program = WANNIER90_WOUT_OK
@@ -529,6 +536,17 @@ program = POSTW90_KDOTP_OK
 inputs_args = ('gaas.win', '')
 output = gaas-kdotp_0.dat
 
+# Test of tetrahedron method for spin Hall conductivity of Pt
+[testpostw90_pt_tetra_shcfreq/]
+program = POSTW90_SHCFREQDAT_OK
+inputs_args = ('Pt.win', '')
+output = Pt-shc-freqscan.dat
+
+[testpostw90_pt_tetra_shcfermi/]
+program = POSTW90_SHCFERMIDAT_OK
+inputs_args = ('Pt.win', '')
+output = Pt-shc-fermiscan.dat
+
 # Test of MPI error handling implementation
 [partestw90_mpierr/]
 program = WANNIER90_WERR_FAIL
@@ -547,6 +565,36 @@ output = copper-dos.dat
 program = WANNIER90_WOUT_OK
 inputs_args = ('copper.win', '')
 output = copper.wout
+
+# Test for parsing the projection string
+[testw90_proj1/]
+program = WANNIER90_NNKP_OK
+inputs_args = ('wannier.win', '-pp')
+output = wannier.nnkp
+
+# Test for parsing the projection string
+[testw90_proj2/]
+program = WANNIER90_NNKP_OK
+inputs_args = ('wannier.win', '-pp')
+output = wannier.nnkp
+
+# Test for parsing the projection string
+[testw90_proj3/]
+program = WANNIER90_NNKP_OK
+inputs_args = ('wannier.win', '-pp')
+output = wannier.nnkp
+
+# Test combination of guiding centres and select projections
+[testw90_guidingcentre_selectproj/]
+program = WANNIER90_WOUT_OK
+inputs_args = ('silicon.win', '')
+output = silicon.wout
+
+# Test kmesh_shell_from_file = T functionality (issue 436)
+[testw90_readin_b_vec/]
+program = WANNIER90_NNKP_OK
+inputs_args = ('GaP.win', '-pp')
+output = GaP.nnkp
 
 # Test of closest Wannier functions for silicon
 [testw90_cwf_si]

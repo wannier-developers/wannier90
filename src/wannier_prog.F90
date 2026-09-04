@@ -37,16 +37,29 @@
 ! see the README file in the root directory of the           !
 ! distribution.                                              !
 !                                                            !
-! This file is distributed as part of the Wannier90 code and !
-! under the terms of the GNU General Public License. See the !
-! file `LICENSE' in the root directory of the Wannier90      !
-! distribution, or http://www.gnu.org/copyleft/gpl.txt       !
+! Copyright (C) 2026 Wannier Developer Group                 !
 !                                                            !
-! The webpage of the Wannier90 code is www.wannier.org       !
+! This library is free software; you can redistribute it     !
+! and/or modify it under the terms of the GNU Lesser General !
+! Public License as published by the Free Software           !
+! Foundation; either version 2.1 of the License, or (at your !
+! option) any later version.                                 !
 !                                                            !
-! The Wannier90 code is hosted on GitHub:                    !
+! This library is distributed in the hope that it will be    !
+! useful,but WITHOUT ANY WARRANTY; without even the implied  !
+! warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR    !
+! PURPOSE.  See the GNU Lesser General Public License for    !
+! more details.                                              !
 !                                                            !
-! https://github.com/wannier-developers/wannier90            !
+! You should have received a copy of the GNU Lesser General  !
+! Public License along with this library; if not, see        !
+! <https://www.gnu.org/licenses/>.                           !
+!                                                            !
+! The webpage of the Wannier90 code is                       !
+! <https://www.wannier.org>.                                 !
+!                                                            !
+! The Wannier90 code is hosted on GitHub                     !
+! <https://github.com/wannier-developers/wannier90>          !
 !------------------------------------------------------------!
 
 program wannier
@@ -69,9 +82,19 @@ program wannier
 
   implicit none
 
-  integer, parameter :: dp = kind(0.d0)
+#ifdef MPIH
+  include 'mpif.h'
+#endif
 
-  character(len=:), allocatable :: seedname, progname, cpstatus
+! nvfortran fails to correctly handle the dp private attribute in module w90_library
+!       nvfortran 25.7-0 64-bit target on x86-64 Linux -tp znve
+! if needed in practice, use "only" or rename dp in use directive
+#ifndef __NVCOMPILER
+  integer, parameter :: dp = kind(0.d0)
+#endif
+
+  character(len=:), allocatable :: seedname, progname
+  character(len=20) :: cpstatus ! checkpoint file status
   character(len=:), pointer :: restart
   complex(kind=dp), allocatable :: m_matrix_loc(:, :, :, :)
   complex(kind=dp), allocatable :: u_matrix(:, :, :)
@@ -97,22 +120,23 @@ program wannier
   progname = 'wannier90' ! https://gcc.gnu.org/bugzilla/show_bug.cgi?id=91442
   call io_commandline(progname, ld, pp, seedname)
 
+  call w90_get_fortran_stderr(stderr) ! for early error cases; maybe overwritten later
 #ifdef MPI
   call mpi_init(ierr)
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: mpi_init() returned an error!'
     stop
-  endif
+  end if
   call mpi_comm_rank(mpi_comm_world, rank, ierr) ! the type of comm_world depends on interface used
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: mpi_comm_rank() returned an error!'
     stop
-  endif
+  end if
   call mpi_comm_size(mpi_comm_world, mpisize, ierr)
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: mpi_comm_size() returned an error!'
     stop
-  endif
+  end if
   call w90_set_comm(common_data, mpi_comm_world)
 #else
   rank = 0
@@ -123,7 +147,6 @@ program wannier
   if (rank == 0) open (newunit=stdout, file=seedname//'.wout', status="replace")
 
   ! open main error file
-  ! call w90_get_fortran_stderr(stderr) !alternative for terminal output
   if (rank == 0) open (newunit=stderr, file=seedname//'.werr', status="replace")
 
   call io_date(cdate, ctime)
@@ -144,7 +167,7 @@ program wannier
   ! special branch for writing nnkp file
   ! exit immediately after writing the nnkp file
   if (pp) then
-    call write_kmesh(common_data, stdout, stderr, ierr) ! only active on rank 0
+    call write_kmesh(common_data, stdout, stderr, ierr)
     if (ierr /= 0) stop
     if (rank == 0) close (unit=stderr, status='delete')
     if (rank == 0) write (stdout, '(1x,a25,f11.3,a)') 'Time to write kmesh      ', io_time(), ' (sec)'
@@ -153,7 +176,7 @@ program wannier
     call mpi_finalize(ierr)
 #endif
     stop
-  endif
+  end if
 
   ! test mpi error handling using "unlucky" input token
   if (rank == -common_data%print_output%timing_level) then
@@ -161,14 +184,14 @@ program wannier
   else
     ! this is necessary since non-root may never enter an mpi collective if root has exited here
     call comms_sync_error(common_data%comm, error, 0)
-  endif
+  end if
   if (allocated(error)) then ! applies (is t) for all ranks now
     call prterr(error, ierr, stdout, stderr, common_data%comm)
 #ifdef MPI
     call mpi_finalize(ierr) ! let's be nice
 #endif
     stop
-  endif
+  end if
   ! end unlucky code
 
   ! setup kpoint distribution
@@ -176,7 +199,7 @@ program wannier
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: failed to allocate dist_k array!'
     stop
-  endif
+  end if
   ! get a basic k-point/rank distribution
   call w90_distribute_kpts(common_data, nk, mpisize, dist_k, stdout, stderr, ierr)
   if (ierr /= 0) stop
@@ -192,8 +215,8 @@ program wannier
       write (stderr, *) 'Wannier90: failed to setup symmetry!'
       deallocate (error)
       stop
-    endif
-  endif
+    end if
+  end if
 
   call w90_get_nn(common_data, nn, stdout, stderr, ierr)
   nkl = count(dist_k == rank) ! number of kpoints this rank
@@ -203,21 +226,21 @@ program wannier
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: failed to allocate m_matrix_loc!'
     stop
-  endif
+  end if
   call w90_set_m_local(common_data, m_matrix_loc)  ! we don't need global m
 
   allocate (u_matrix(nw, nw, nk), stat=ierr)
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: failed to allocate u_matrix!'
     stop
-  endif
+  end if
   call w90_set_u_matrix(common_data, u_matrix)
 
   allocate (u_matrix_opt(nb, nw, nk), stat=ierr)
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: failed to allocate u_matrix_opt!'
     stop
-  endif
+  end if
   call w90_set_u_opt(common_data, u_matrix_opt)
 
 ! restart system
@@ -257,8 +280,8 @@ program wannier
       ltran = .true.
       !else
       ! illegitimate restart choice, should declaim the acceptable choices
-    endif
-  endif
+    end if
+  end if
   ltran = (ltran .or. common_data%w90_calculation%transport)
   ldsnt = (ldsnt .and. (nw < nb)) ! disentanglement only needed if space reduced
 
@@ -275,25 +298,25 @@ program wannier
     if (ierr /= 0) then
       write (stderr, *) 'Wannier90: failed to allocate eigval array!'
       stop
-    endif
+    end if
     call read_eigvals(common_data, eigval, stdout, stderr, ierr)
     if (ierr /= 0) stop
     call w90_set_eigval(common_data, eigval)
-  endif
+  end if
 
   ! ends setup
 
   if (lovlp) then
     call overlaps(common_data, stdout, stderr, ierr)
     if (ierr /= 0) stop
-  endif
+  end if
 
   if (ldsnt) then
     call w90_disentangle(common_data, stdout, stderr, ierr)
     if (ierr /= 0) stop
     call write_chkpt(common_data, 'postdis', stdout, stderr, ierr)
     if (ierr /= 0) stop
-  endif
+  end if
 
   if (lwann) then
     call w90_project_overlap(common_data, stdout, stderr, ierr)
@@ -302,17 +325,17 @@ program wannier
     if (ierr /= 0) stop
     call write_chkpt(common_data, 'postwann', stdout, stderr, ierr)
     if (ierr /= 0) stop
-  endif
+  end if
 
   if (lplot) then
     call w90_plot(common_data, stdout, stderr, ierr)
     if (ierr /= 0) stop
-  endif
+  end if
 
   if (ltran) then
     call w90_transport(common_data, stdout, stderr, ierr)
     if (ierr /= 0) stop
-  endif
+  end if
 
   ! cleanup
 
@@ -321,28 +344,28 @@ program wannier
     if (ierr /= 0) then
       write (stderr, *) 'Wannier90: failed to deallocate eigval array!'
       stop
-    endif
-  endif
+    end if
+  end if
   deallocate (dist_k, stat=ierr)
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: failed to deallocate dist_k array!'
     stop
-  endif
+  end if
   deallocate (m_matrix_loc, stat=ierr)
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: failed to deallocate m_matrix_loc!'
     stop
-  endif
+  end if
   deallocate (u_matrix, stat=ierr)
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: failed to deallocate u_matrix!'
     stop
-  endif
+  end if
   deallocate (u_matrix_opt, stat=ierr)
   if (ierr /= 0) then
     write (stderr, *) 'Wannier90: failed to deallocate u_matrix_opt!'
     stop
-  endif
+  end if
 
   call print_times(common_data, stdout)
 
@@ -350,7 +373,7 @@ program wannier
     close (unit=stderr, status='delete')
     write (stdout, '(1x,a)') 'All done: wannier90 exiting'
     close (unit=stdout)
-  endif
+  end if
 
 #ifdef MPI
   call mpi_finalize(ierr)

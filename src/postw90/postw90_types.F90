@@ -1,15 +1,28 @@
 !-*- mode: F90 -*-!
 !------------------------------------------------------------!
-! This file is distributed as part of the Wannier90 code and !
-! under the terms of the GNU General Public License. See the !
-! file `LICENSE' in the root directory of the Wannier90      !
-! distribution, or http://www.gnu.org/copyleft/gpl.txt       !
+! Copyright (C) 2026 Wannier Developer Group                 !
 !                                                            !
-! The webpage of the Wannier90 code is www.wannier.org       !
+! This library is free software; you can redistribute it     !
+! and/or modify it under the terms of the GNU Lesser General !
+! Public License as published by the Free Software           !
+! Foundation; either version 2.1 of the License, or (at your !
+! option) any later version.                                 !
 !                                                            !
-! The Wannier90 code is hosted on GitHub:                    !
+! This library is distributed in the hope that it will be    !
+! useful,but WITHOUT ANY WARRANTY; without even the implied  !
+! warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR    !
+! PURPOSE.  See the GNU Lesser General Public License for    !
+! more details.                                              !
 !                                                            !
-! https://github.com/wannier-developers/wannier90            !
+! You should have received a copy of the GNU Lesser General  !
+! Public License along with this library; if not, see        !
+! <https://www.gnu.org/licenses/>.                           !
+!                                                            !
+! The webpage of the Wannier90 code is                       !
+! <https://www.wannier.org>.                                 !
+!                                                            !
+! The Wannier90 code is hosted on GitHub                     !
+! <https://github.com/wannier-developers/wannier90>          !
 !------------------------------------------------------------!
 !                                                            !
 !  w90_postw90_types: data types specific to postw90.x       !
@@ -155,7 +168,7 @@ module w90_postw90_types
     character(len=20) :: curv_unit = 'ang2' ! postw90/kpath, kslice as well
     type(pw90_smearing_type) :: kubo_smearing ! defaults to global values
     integer :: sc_phase_conv = 1
-    real(kind=dp) :: sc_eta = 0.04 ! also postw90/wan_ham
+    real(kind=dp) :: sc_eta = 0.04_dp ! also postw90/wan_ham
     real(kind=dp) :: sc_w_thr = 5.0d0
     logical :: sc_use_eta_corr = .true.
     logical :: wanint_kpoint_file = .false. ! also postw90/spin, postw90/dos, postw90.F90
@@ -167,7 +180,19 @@ module w90_postw90_types
     integer :: kubo_nfreq
     complex(kind=dp), allocatable :: kubo_freq_list(:)
     real(kind=dp) :: kubo_eigval_max
+    ! + Module tetrahedron
+    !type(pw90_tetrahedron_type) :: tetrahedron
+    logical :: tetrahedron_method
+    logical :: tetrahedron_higher_correction
+    real(kind=dp) :: tetrahedron_cutoff
+    real(kind=dp) :: tetrahedron_avoid_degeneracy
   end type pw90_berry_mod_type
+
+  !type pw90_tetrahedron_type
+  !  logical :: method
+  !  logical :: correction
+  !  real(kind=dp) :: cutoff
+  !end type pw90_tetrahedron_type
 
   ! spin Hall conductivity (postw90 - common, get_oper, berry, kpath)
   type pw90_spin_hall_type

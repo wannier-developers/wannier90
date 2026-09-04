@@ -1,15 +1,28 @@
 !-*- mode: F90 -*-!
 !------------------------------------------------------------!
-! This file is distributed as part of the Wannier90 code and !
-! under the terms of the GNU General Public License. See the !
-! file `LICENSE' in the root directory of the Wannier90      !
-! distribution, or http://www.gnu.org/copyleft/gpl.txt       !
+! Copyright (C) 2026 Wannier Developer Group                 !
 !                                                            !
-! The webpage of the Wannier90 code is www.wannier.org       !
+! This library is free software; you can redistribute it     !
+! and/or modify it under the terms of the GNU Lesser General !
+! Public License as published by the Free Software           !
+! Foundation; either version 2.1 of the License, or (at your !
+! option) any later version.                                 !
 !                                                            !
-! The Wannier90 code is hosted on GitHub:                    !
+! This library is distributed in the hope that it will be    !
+! useful,but WITHOUT ANY WARRANTY; without even the implied  !
+! warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR    !
+! PURPOSE.  See the GNU Lesser General Public License for    !
+! more details.                                              !
 !                                                            !
-! https://github.com/wannier-developers/wannier90            !
+! You should have received a copy of the GNU Lesser General  !
+! Public License along with this library; if not, see        !
+! <https://www.gnu.org/licenses/>.                           !
+!                                                            !
+! The webpage of the Wannier90 code is                       !
+! <https://www.wannier.org>.                                 !
+!                                                            !
+! The Wannier90 code is hosted on GitHub                     !
+! <https://github.com/wannier-developers/wannier90>          !
 !------------------------------------------------------------!
 !                                                            !
 !  w90_overlap: setup overlap and projection matrices        !
@@ -31,6 +44,7 @@ module w90_overlap
   public :: overlap_allocate
   public :: overlap_dealloc
   public :: overlap_read
+  public :: overlap_write
   ! these are only public for old wannier_lib
   public :: overlap_project
   public :: overlap_project_gamma
@@ -61,10 +75,10 @@ contains
     integer, intent(in) :: dist_k(:)
 
     complex(kind=dp), allocatable :: a_matrix(:, :, :)
-    complex(kind=dp), allocatable :: m_matrix(:, :, :, :)
+    complex(kind=dp), allocatable :: m_matrix(:, :, :, :)  !root only
     complex(kind=dp), allocatable :: m_matrix_local(:, :, :, :)
-    complex(kind=dp), allocatable :: m_matrix_orig(:, :, :, :)
-    complex(kind=dp), allocatable :: m_matrix_orig_local(:, :, :, :)
+    complex(kind=dp), allocatable :: m_matrix_orig(:, :, :, :)  !root only
+    complex(kind=dp), allocatable :: m_matrix_orig_local(:, :, :, :)  !root only
     complex(kind=dp), allocatable :: u_matrix(:, :, :)
     complex(kind=dp), allocatable :: u_matrix_opt(:, :, :)
 
@@ -93,55 +107,50 @@ contains
         if (ierr /= 0) then
           call set_error_alloc(error, 'Error in allocating m_matrix_orig in overlap_allocate', comm)
           return
-        endif
-      else
-        allocate (m_matrix_orig(0, 0, 0, 0))
-      endif
+        end if
+      end if
       allocate (m_matrix_orig_local(num_bands, num_bands, nntot, nkl), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, 'Error in allocating m_matrix_orig_local in overlap_allocate', comm)
         return
-      endif
+      end if
       m_matrix_orig = cmplx_0
       m_matrix_orig_local = cmplx_0
-    else
-      allocate (m_matrix_orig_local(0, 0, 0, 0))
-      allocate (m_matrix_orig(0, 0, 0, 0))
-    endif
+    end if
 
     if (on_root) then
       allocate (m_matrix(num_wann, num_wann, nntot, num_kpts), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, 'Error in allocating m_matrix in overlap_allocate', comm)
         return
-      endif
+      end if
       m_matrix = cmplx_0
-    else
-      allocate (m_matrix(0, 0, 0, 0))
-    endif
+      !else
+      !allocate (m_matrix(0, 0, 0, 0))
+    end if
     allocate (m_matrix_local(num_wann, num_wann, nntot, nkl), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating m_matrix_local in overlap_allocate', comm)
       return
-    endif
+    end if
     m_matrix_local = cmplx_0
 
     allocate (a_matrix(num_bands, num_wann, num_kpts), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating a_matrix in overlap_allocate', comm)
       return
-    endif
+    end if
     allocate (u_matrix(num_wann, num_wann, num_kpts), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating u_matrix in overlap_allocate', comm)
       return
-    endif
+    end if
     u_matrix = cmplx_0
     allocate (u_matrix_opt(num_bands, num_wann, num_kpts), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating u_matrix_opt in overlap_allocate', comm)
       return
-    endif
+    end if
     u_matrix_opt = cmplx_0
 
     if (timing_level > 0) call io_stopwatch_stop('overlap: allocate', timer)
@@ -216,15 +225,19 @@ contains
     my_node_id = mpirank(comm)
     if (my_node_id == 0) then
       on_root = .true.
-    endif
-    allocate (map_kpts(num_kpts))
+    end if
+    allocate (map_kpts(num_kpts), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating map_kpts in overlap_read', comm)
+      return
+    end if
     nkp_loc = 1
     do nkp = 1, num_kpts
       if (dist_k(nkp) == my_node_id) then
         map_kpts(nkp) = nkp_loc
         nkp_loc = nkp_loc + 1
-      endif
-    enddo
+      end if
+    end do
 
     if (timing_level > 0) call io_stopwatch_start('overlap: read', timer)
 
@@ -247,16 +260,16 @@ contains
     if (nb_tmp .ne. num_bands) then
       call set_error_file(error, trim(seedname)//'.mmn has not the right number of bands', comm)
       return
-    endif
+    end if
     if (nkp_tmp .ne. num_kpts) then
       call set_error_file(error, trim(seedname)//'.mmn has not the right number of k-points', comm)
       return
-    endif
+    end if
     if (nntot_tmp .ne. kmesh_info%nntot) then
       write (*, *) my_node_id, nntot_tmp, kmesh_info%nntot
       call set_error_file(error, trim(seedname)//'.mmn has not the right number of nearest neighbours', comm)
       return
-    endif
+    end if
 
     ! Read the overlaps
     num_mmn = num_kpts*kmesh_info%nntot
@@ -264,15 +277,15 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating mmn_tmp in overlap_read', comm)
       return
-    endif
+    end if
     do ncount = 1, num_mmn
       read (mmn_in, *, err=103, end=103) nkp, nkp2, nnl, nnm, nnn
       do n = 1, num_bands
         do m = 1, num_bands
           read (mmn_in, *, err=103, end=103) m_real, m_imag
           mmn_tmp(m, n) = cmplx(m_real, m_imag, kind=dp)
-        enddo
-      enddo
+        end do
+      end do
       if (dist_k(nkp) == my_node_id) then
         nn = 0
         nn_found = .false.
@@ -288,8 +301,8 @@ contains
               call set_error_file(error, 'Error reading '//trim(seedname)// &
                                   '.mmn. More than one matching nearest neighbour found', comm)
               return
-            endif
-          endif
+            end if
+          end if
         end do
         if (nn .eq. 0) then
           if (on_root) write (stdout, '(/a,i8,2i5,i4,2x,3i3)') &
@@ -304,7 +317,7 @@ contains
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating mmn_tmp in overlap_read', comm)
       return
-    endif
+    end if
     close (mmn_in)
 
     !if (disentanglement) then
@@ -329,32 +342,32 @@ contains
       read (amn_in, '(a)', err=104, end=104) dummy
       if (print_output%iprint > 0) write (stdout, '(a)') trim(dummy)
 
-      ! Read the number of bands, k-points and wannier functions
+      ! Read the number of bands, k-points and projections
       read (amn_in, *, err=104, end=104) nb_tmp, nkp_tmp, np_tmp
 
       ! Checks
       if (nb_tmp .ne. num_bands) then
         call set_error_file(error, trim(seedname)//'.amn has not the right number of bands', comm)
         return
-      endif
+      end if
       if (nkp_tmp .ne. num_kpts) then
         call set_error_file(error, trim(seedname)//'.amn has not the right number of k-points', comm)
         return
-      endif
+      end if
       if (np_tmp .ne. num_proj) then
         call set_error_file(error, trim(seedname)//'.amn has not the right number of projections', comm)
         return
-      endif
+      end if
 
       if (num_proj > num_wann .and. .not. select_projection%lselproj) then
         call set_error_file(error, trim(seedname)//'.amn has too many projections to be used without selecting a subset', comm)
         return
-      endif
+      end if
 
       if (.not. allocated(select_projection%proj2wann_map)) then
         call set_error_fatal(error, 'select_projection%proj2wann_map not allocated in overlap_read call', comm)
         return
-      endif
+      end if
 
       ! Read the projections
       num_amn = num_bands*num_proj*num_kpts
@@ -404,10 +417,15 @@ contains
                                    timing_level, timer, error, comm)
     if (allocated(error)) return
 
-    deallocate (map_kpts)
+    deallocate (map_kpts, stat=ierr)
+    if (ierr /= 0) then
+      call set_error_dealloc(error, 'Error in deallocating map_kpts in overlap_read', comm)
+      return
+    end if
     if (timing_level > 0) call io_stopwatch_stop('overlap: read', timer)
 
     return
+
 101 call set_error_file(error, 'Error: Problem opening input file '//trim(seedname)//'.mmn', comm)
     return
 102 call set_error_file(error, 'Error: Problem opening input file '//trim(seedname)//'.amn', comm)
@@ -439,6 +457,97 @@ contains
     ! RO
 
   end subroutine overlap_read
+
+  !================================================!
+  subroutine overlap_write(kmesh_info, au_matrix, m_matrix, eval, num_bands, num_kpts, &
+                           num_proj, seedname, error, comm)
+    !================================================!
+    !! Write the Mmn and Amn from files
+    !
+    !================================================!
+
+    use w90_types, only: kmesh_info_type
+    use w90_error
+
+    implicit none
+
+    ! arguments
+    type(kmesh_info_type), intent(in) :: kmesh_info
+    type(w90_comm_type), intent(in) :: comm
+    type(w90_error_type), allocatable, intent(inout) :: error
+
+    integer, intent(in) :: num_bands, num_kpts, num_proj
+
+    complex(kind=dp), intent(in) :: au_matrix(:, :, :)
+    complex(kind=dp), intent(in) :: m_matrix(:, :, :, :)
+    real(kind=dp), pointer, intent(in) :: eval(:, :)
+
+    character(len=50), intent(in) :: seedname
+
+    ! local variables
+    integer :: fu, ik, in, ip, n, m
+
+    if (mpirank(comm) == 0) then
+
+      ! dump overlap ("M") matrix
+      open (newunit=fu, file=trim(seedname)//'.mmn_dump', err=201)
+
+      write (fu, '(a)') "header" !header='Created on '//cdate//' at '//ctime
+      write (fu, '(3i5)') num_bands, num_kpts, kmesh_info%nntot
+
+      do ik = 1, num_kpts
+        do in = 1, kmesh_info%nntot
+          write (fu, *) ik, kmesh_info%nnlist(ik, in), kmesh_info%nncell(:, ik, in)
+          do n = 1, num_bands
+            do m = 1, num_bands
+              write (fu, '(2f18.12)') m_matrix(m, n, in, ik)
+            end do
+          end do
+        end do
+      end do
+
+      close (fu)
+
+      ! dump projections
+      open (newunit=fu, file=trim(seedname)//'.amn_dump', err=202)
+
+      write (fu, '(a)') "header" !header='Created on '//cdate//' at '//ctime
+      write (fu, '(3i5)') num_bands, num_kpts, num_proj ! number of projections (select_proj ignored here)
+
+      do ik = 1, num_kpts
+        do ip = 1, num_proj
+          do m = 1, num_bands
+            write (fu, '(3i5,2f18.12)') m, ip, ik, au_matrix(m, ip, ik)
+          end do
+        end do
+      end do
+
+      close (fu)
+
+      ! dump evals; eigenvalues are optional input (not required for wannierisation),
+      ! only write the file when the caller has supplied them
+      if (associated(eval)) then
+        open (newunit=fu, file=trim(seedname)//'.eig_dump', err=203)
+
+        do ik = 1, num_kpts
+          do m = 1, num_bands
+            write (fu, '(2i5,f18.12)') m, ik, eval(m, ik)
+          end do
+        end do
+
+        close (fu)
+      end if
+
+    end if ! on root
+    return
+
+201 call set_error_file(error, 'Error: Problem opening output file '//trim(seedname)//'.mmn_dump', comm)
+    return
+202 call set_error_file(error, 'Error: Problem opening output file '//trim(seedname)//'.amn_dump', comm)
+    return
+203 call set_error_file(error, 'Error: Problem opening output file '//trim(seedname)//'.eig_dump', comm)
+    return
+  end subroutine overlap_write
 
 !~[aam]
 !~  !%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -638,7 +747,7 @@ contains
     if (info .ne. 0) then
       call set_error_fatal(error, 'Diagonalization of lambda in overlap_rotate failed', comm)
       return
-    endif
+    end if
 
     ! For debugging
 !~    write(stdout,*) 'EIGENVALUES - CHECK WITH CP OUTPUT'
@@ -714,52 +823,52 @@ contains
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error deallocating u_matrix_opt in overlap_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(a_matrix)) then
       deallocate (a_matrix, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error deallocating a_matrix in overlap_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(m_matrix_orig)) then
       deallocate (m_matrix_orig, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error deallocating m_matrix_orig in overlap_dealloc', comm)
         return
-      endif
-    endif
+      end if
+    end if
     if (allocated(m_matrix_orig_local)) then
       deallocate (m_matrix_orig_local, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error deallocating m_matrix_orig_local in overlap_dealloc', comm)
         return
-      endif
-    endif
+      end if
+    end if
     if (on_root) then
       if (allocated(m_matrix)) then
         deallocate (m_matrix, stat=ierr)
         if (ierr /= 0) then
           call set_error_dealloc(error, 'Error deallocating m_matrix in overlap_dealloc', comm)
           return
-        endif
-      endif
-    endif
+        end if
+      end if
+    end if
     if (allocated(m_matrix_local)) then
       deallocate (m_matrix_local, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error deallocating m_matrix_local in overlap_dealloc', comm)
         return
-      endif
-    endif
+      end if
+    end if
     if (allocated(u_matrix)) then
       deallocate (u_matrix, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error deallocating u_matrix in overlap_dealloc', comm)
         return
-      endif
-    endif
+      end if
+    end if
 
     return
 
@@ -779,7 +888,7 @@ contains
     use w90_constants
     use w90_io, only: io_stopwatch_start, io_stopwatch_stop
     use w90_error, only: w90_error_type, set_error_alloc, set_error_fatal, set_error_dealloc, &
-      set_error_fatal
+                         set_error_fatal
     use w90_utility, only: utility_zgemm
     use w90_sitesym, only: sitesym_symmetrize_u_matrix
     use w90_wannier90_types, only: sitesym_type
@@ -830,22 +939,22 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating svals in overlap_project', comm)
       return
-    endif
+    end if
     allocate (cz(num_bands, num_bands), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating cz in overlap_project', comm)
       return
-    endif
+    end if
     allocate (cvdag(num_bands, num_bands), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating cvdag in overlap_project', comm)
       return
-    endif
+    end if
     allocate (cwork(4*num_bands), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating cwork in overlap_project', comm)
       return
-    endif
+    end if
 
     ! Calculate the transformation matrix CU = CS^(-1/2).CA,
     ! where CS = CA.CA^\dagger.
@@ -862,10 +971,10 @@ contains
           write (stdout, *) ' K-POINT NKP=', nkp, ' INFO=', info
           if (info .lt. 0) then
             write (stdout, *) ' THE ', -info, '-TH ARGUMENT HAD ILLEGAL VALUE'
-          endif
+          end if
           call set_error_fatal(error, 'Error in ZGESVD in overlap_project', comm)
           return
-        endif
+        end if
 
         ! u_matrix(:,:,nkp)=matmul(cz,cvdag)
         call utility_zgemm(u_matrix(:, :, nkp), cz, 'N', cvdag, 'N', num_wann)
@@ -878,7 +987,7 @@ contains
             ctmp2 = cmplx_0
             do m = 1, num_bands
               ctmp2 = ctmp2 + u_matrix(m, j, nkp)*conjg(u_matrix(m, i, nkp))
-            enddo
+            end do
             if ((i .eq. j) .and. (abs(ctmp2 - cmplx_1) .gt. eps5)) then
               write (stdout, *) ' ERROR: unitarity of initial U'
               write (stdout, '(1x,a,i2)') 'nkp= ', nkp
@@ -888,7 +997,7 @@ contains
                 real(ctmp2, dp), aimag(ctmp2)
               call set_error_fatal(error, 'Error in unitarity of initial U in overlap_project', comm)
               return
-            endif
+            end if
             if ((i .ne. j) .and. (abs(ctmp2) .gt. eps5)) then
               write (stdout, *) ' ERROR: unitarity of initial U'
               write (stdout, '(1x,a,i2)') 'nkp= ', nkp
@@ -898,13 +1007,13 @@ contains
                 real(ctmp2, dp), aimag(ctmp2)
               call set_error_fatal(error, 'Error in unitarity of initial U in overlap_project', comm)
               return
-            endif
-          enddo
-        enddo
+            end if
+          end do
+        end do
       else
         u_matrix(:, :, nkp) = 0.0_dp
-      endif
-    enddo
+      end if
+    end do
     ! NKP
     call comms_allreduce(u_matrix(1, 1, 1), num_wann*num_wann*num_kpts, 'SUM', error, comm)
     if (allocated(error)) return
@@ -913,7 +1022,7 @@ contains
       call sitesym_symmetrize_u_matrix(sitesym, u_matrix, num_bands, num_wann, num_kpts, num_wann, &
                                        stdout, error, comm) !RS: update U(Rk)
       if (allocated(error)) return
-    endif
+    end if
 
     ! so now we have the U's that rotate the wavefunctions at each k-point.
     ! the matrix elements M_ij have also to be updated
@@ -930,7 +1039,7 @@ contains
           m_matrix_local(:, :, nn, nkp_loc) = cz(:, :)
         end do
         nkp_loc = nkp_loc + 1
-      endif
+      end if
     end do
     !call comms_reduce(m_matrix(1,1,1,1), num_wann*num_wann*nntot*num_kpts, 'SUM', error, comm)
     !if (allocated(error)) return
@@ -939,22 +1048,22 @@ contains
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating cwork in overlap_project', comm)
       return
-    endif
+    end if
     deallocate (cvdag, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating cvdag in overlap_project', comm)
       return
-    endif
+    end if
     deallocate (cz, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating cz in overlap_project', comm)
       return
-    endif
+    end if
     deallocate (svals, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating svals in overlap_project', comm)
       return
-    endif
+    end if
 
     if (timing_level > 1) call io_stopwatch_stop('overlap: project', timer)
 
@@ -977,7 +1086,7 @@ contains
     use w90_constants
     use w90_io, only: io_stopwatch_start, io_stopwatch_stop
     use w90_error, only: w90_error_type, set_error_alloc, set_error_fatal, set_error_dealloc, &
-      set_error_fatal
+                         set_error_fatal
     use w90_utility, only: utility_zgemm
     use w90_types, only: timer_list_type
 
@@ -1011,37 +1120,37 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating u_matrix_r in overlap_project_gamma', comm)
       return
-    endif
+    end if
     allocate (svals(num_wann), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating svals in overlap_project_gamma', comm)
       return
-    endif
+    end if
     allocate (work(5*num_wann), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating work in overlap_project_gamma', comm)
       return
-    endif
+    end if
     allocate (rz(num_wann, num_wann), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating rz in overlap_project_gamma', comm)
       return
-    endif
+    end if
     allocate (rv(num_wann, num_wann), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating rv in overlap_project_gamma', comm)
       return
-    endif
+    end if
     allocate (cz(num_wann, num_wann), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating cz in overlap_project_gamma', comm)
       return
-    endif
+    end if
     allocate (cvdag(num_wann, num_wann), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating cvdag in overlap_project_gamma', comm)
       return
-    endif
+    end if
 
     !
 !~    ! If a wavefunction is real except for a phase factor e^(i*phi_m) = ph_g(m)
@@ -1105,10 +1214,10 @@ contains
       write (stdout, *) ' ERROR: IN DGESVD IN overlap_project_gamma'
       if (info .lt. 0) then
         write (stdout, *) 'THE ', -info, '-TH ARGUMENT HAD ILLEGAL VALUE'
-      endif
+      end if
       call set_error_fatal(error, 'overlap_project_gamma: problem in DGESVD 1', comm)
       return
-    endif
+    end if
 
     call dgemm('N', 'N', num_wann, num_wann, num_wann, 1.0_dp, rz, num_wann, rv, num_wann, 0.0_dp, &
                u_matrix_r, num_wann)
@@ -1120,7 +1229,7 @@ contains
         rtmp2 = 0.0_dp
         do m = 1, num_wann
           rtmp2 = rtmp2 + u_matrix_r(m, j)*u_matrix_r(m, i)
-        enddo
+        end do
         if ((i .eq. j) .and. (abs(rtmp2 - 1.0_dp) .gt. eps5)) then
           write (stdout, *) ' ERROR: unitarity of initial U'
           write (stdout, '(1x,a,i2,2x,a,i2)') 'i= ', i, 'j= ', j
@@ -1129,7 +1238,7 @@ contains
             rtmp2
           call set_error_fatal(error, 'Error in unitarity of initial U in overlap_project_gamma', comm)
           return
-        endif
+        end if
         if ((i .ne. j) .and. (abs(rtmp2) .gt. eps5)) then
           write (stdout, *) ' ERROR: unitarity of initial U'
           write (stdout, '(1x,a,i2,2x,a,i2)') 'i= ', i, 'j= ', j
@@ -1138,9 +1247,9 @@ contains
             rtmp2
           call set_error_fatal(error, 'Error in unitarity of initial U in overlap_project_gamma', comm)
           return
-        endif
-      enddo
-    enddo
+        end if
+      end do
+    end do
 
     u_matrix(:, :, 1) = cmplx(u_matrix_r(:, :), 0.0_dp, dp)
 
@@ -1159,37 +1268,37 @@ contains
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating cvdag in overlap_project_gamma', comm)
       return
-    endif
+    end if
     deallocate (cz, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating cz in overlap_project_gamma', comm)
       return
-    endif
+    end if
     deallocate (rv, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating rv in overlap_project_gamma', comm)
       return
-    endif
+    end if
     deallocate (rz, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating rz in overlap_project_gamma', comm)
       return
-    endif
+    end if
     deallocate (work, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating work in overlap_project_gamma', comm)
       return
-    endif
+    end if
     deallocate (svals, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating svals in overlap_project_gamma', comm)
       return
-    endif
+    end if
     deallocate (u_matrix_r, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating u_matrix_r in overlap_project_gamma', comm)
       return
-    endif
+    end if
 
     if (timing_level > 1) call io_stopwatch_stop('overlap: project_gamma', timer)
 

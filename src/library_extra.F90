@@ -37,16 +37,29 @@
 ! see the README file in the root directory of the           !
 ! distribution.                                              !
 !                                                            !
-! This file is distributed as part of the Wannier90 code and !
-! under the terms of the GNU General Public License. See the !
-! file `LICENSE' in the root directory of the Wannier90      !
-! distribution, or http://www.gnu.org/copyleft/gpl.txt       !
+! Copyright (C) 2026 Wannier Developer Group                 !
 !                                                            !
-! The webpage of the Wannier90 code is www.wannier.org       !
+! This library is free software; you can redistribute it     !
+! and/or modify it under the terms of the GNU Lesser General !
+! Public License as published by the Free Software           !
+! Foundation; either version 2.1 of the License, or (at your !
+! option) any later version.                                 !
 !                                                            !
-! The Wannier90 code is hosted on GitHub:                    !
+! This library is distributed in the hope that it will be    !
+! useful,but WITHOUT ANY WARRANTY; without even the implied  !
+! warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR    !
+! PURPOSE.  See the GNU Lesser General Public License for    !
+! more details.                                              !
 !                                                            !
-! https://github.com/wannier-developers/wannier90            !
+! You should have received a copy of the GNU Lesser General  !
+! Public License along with this library; if not, see        !
+! <https://www.gnu.org/licenses/>.                           !
+!                                                            !
+! The webpage of the Wannier90 code is                       !
+! <https://www.wannier.org>.                                 !
+!                                                            !
+! The Wannier90 code is hosted on GitHub                     !
+! <https://github.com/wannier-developers/wannier90>          !
 !------------------------------------------------------------!
 
 module w90_library_extra
@@ -61,7 +74,6 @@ module w90_library_extra
   public :: read_chkpt
   public :: read_eigvals
   public :: set_kpoint_distribution
-  public :: set_parallel_comms
   public :: write_chkpt
   public :: write_kmesh
 
@@ -92,7 +104,7 @@ contains
     if (allocated(error)) then
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     call w90_wannier90_readwrite_read_special(common_data%settings, common_data%atom_data, &
                                               common_data%kmesh_input, common_data%kmesh_info, &
@@ -111,7 +123,7 @@ contains
     if (allocated(error)) then
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     common_data%seedname = seedname
 
@@ -122,29 +134,29 @@ contains
                              'Error allocating ndimwin in input_reader_special() call', common_data%comm)
         call prterr(error, ierr, istdout, istderr, common_data%comm)
         return
-      endif
+      end if
       allocate (common_data%dis_manifold%nfirstwin(common_data%num_kpts), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, &
                              'Error allocating nfirstwin in input_reader_special() call', common_data%comm)
         call prterr(error, ierr, istdout, istderr, common_data%comm)
         return
-      endif
+      end if
       allocate (common_data%dis_manifold%lwindow(common_data%num_bands, common_data%num_kpts), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, &
                              'Error allocating lwindow in input_reader_special() call', common_data%comm)
         call prterr(error, ierr, istdout, istderr, common_data%comm)
         return
-      endif
-    endif
+      end if
+    end if
     allocate (common_data%wannier_data%centres(3, common_data%num_wann), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, &
                            'Error allocating wannier_centres in input_reader_special() call', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
     common_data%wannier_data%centres = 0.0_dp
     allocate (common_data%wannier_data%spreads(common_data%num_wann), stat=ierr)
     if (ierr /= 0) then
@@ -152,7 +164,7 @@ contains
                            'Error in allocating wannier_spreads in input_reader_special() call', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
     common_data%wannier_data%spreads = 0.0_dp
 
     ! remove any remaining acceptable keywords; anything that remains is an input error
@@ -160,7 +172,7 @@ contains
     if (allocated(error)) then
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     if (allocated(common_data%settings%in_data)) deallocate (common_data%settings%in_data)
   end subroutine input_reader_special
@@ -170,7 +182,8 @@ contains
 
     use w90_comms, only: mpirank, comms_sync_error
     use w90_error_base, only: w90_error_type
-    use w90_kmesh, only: kmesh_get, kmesh_write
+    use w90_error, only: set_error_fatal
+    use w90_kmesh, only: kmesh_write
 
     implicit none
 
@@ -184,22 +197,26 @@ contains
 
     ierr = 0
 
-    if (mpirank(common_data%comm) == 0) then ! root only
-      if (.not. allocated(common_data%kmesh_info%nnlist)) then
-        call w90_create_kmesh(common_data, istdout, istderr, ierr)
-      endif
+    if (.not. allocated(common_data%kmesh_info%nnlist)) then
+      ! should be called by all ranks
+      call w90_create_kmesh(common_data, istdout, istderr, ierr)
+      if (ierr /= 0) then
+        call set_error_fatal(error, 'Error in setting up k-mesh!', common_data%comm)
+      end if
+    end if
 
+    if (allocated(error)) then
+      call prterr(error, ierr, istdout, istderr, common_data%comm)
+      return
+    end if
+
+    if (mpirank(common_data%comm) == 0) then ! root only; no error condition
       call kmesh_write(common_data%exclude_bands, common_data%kmesh_info, &
                        common_data%select_proj%auto_projections, common_data%proj_input, &
                        common_data%print_output, common_data%kpt_latt, common_data%real_lattice, &
                        common_data%num_kpts, common_data%num_proj, common_data%calc_only_A, &
                        common_data%w90_system%spinors, common_data%seedname, common_data%timer)
-      if (allocated(error)) then
-        call prterr(error, ierr, istdout, istderr, common_data%comm)
-        return
-      endif
-    endif
-    call comms_sync_error(common_data%comm, error, 0) ! this is necessary since non-root may never enter an mpi collective if root has exited here
+    end if
   end subroutine write_kmesh
 
   subroutine overlaps(common_data, istdout, istderr, ierr)
@@ -224,7 +241,7 @@ contains
       call set_error_fatal(error, 'Error: kmesh is not setup before reading overlap matrix', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     ! projections are stored in u_opt
     call overlap_read(common_data%kmesh_info, common_data%select_proj, common_data%u_matrix_opt, &
@@ -236,7 +253,7 @@ contains
     if (allocated(error)) then
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
   end subroutine overlaps
 
   subroutine read_eigvals(common_data, eigval, istdout, istderr, ierr)
@@ -267,7 +284,7 @@ contains
                            'Error: eigval not dimensioned correctly (num_bands,num_kpts) in read_eigvals', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     call w90_readwrite_read_eigvals(eig_found, eigval, common_data%num_bands, common_data%num_kpts, &
                                     istdout, common_data%seedname, error, common_data%comm)
@@ -279,7 +296,7 @@ contains
                            'Error: failed to read eigenvalues file in read_eigvals', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
   end subroutine read_eigvals
 
   subroutine write_chkpt(common_data, label, istdout, istderr, ierr)
@@ -321,18 +338,18 @@ contains
     else if (.not. associated(common_data%m_matrix_local)) then
       call set_error_fatal(error, &
                            'Error: m_matrix_local not set for write_chkpt call', common_data%comm)
-    endif
+    end if
     if (allocated(error)) then
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     allocate (global_k(nkrank), stat=istat)
     if (istat /= 0) then
       call set_error_alloc(error, 'Error allocating global_k in write_chkpt', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     global_k = huge(1)
     ikl = 1
@@ -340,8 +357,8 @@ contains
       if (rank == common_data%dist_kpoints(ikg)) then
         global_k(ikl) = ikg
         ikl = ikl + 1
-      endif
-    enddo
+      end if
+    end do
 
     ! reassemble full m matrix by MPI reduction
     !
@@ -354,17 +371,17 @@ contains
     if (allocated(error)) then
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
     m(:, :, :, :) = 0.d0
     do ikl = 1, nkrank
       ikg = global_k(ikl)
       m(:, :, :, ikg) = common_data%m_matrix_local(1:nw, 1:nw, :, ikl)
-    enddo
+    end do
     call comms_reduce(m(1, 1, 1, 1), nw*nw*nn*nk, 'SUM', error, common_data%comm)
     if (allocated(error)) then
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     if (rank == 0) then
       call w90_wannier90_readwrite_write_chkpt(label, common_data%exclude_bands, &
@@ -377,14 +394,14 @@ contains
                                                common_data%have_disentangled, &
                                                common_data%print_output%iprint, istdout, &
                                                common_data%seedname)
-    endif
+    end if
 
     deallocate (m, stat=istat)
     if (istat /= 0) then
       call set_error_dealloc(error, 'Error deallocating m in write_chkpt', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
   end subroutine write_chkpt
 
   subroutine read_chkpt(common_data, checkpoint, istdout, istderr, ierr)
@@ -396,7 +413,7 @@ contains
     implicit none
 
     ! arguments
-    character(len=*), intent(out) :: checkpoint
+    character(len=20), intent(out) :: checkpoint
     integer, intent(in) :: istdout, istderr
     integer, intent(out) :: ierr
     type(lib_common_type), target, intent(inout) :: common_data
@@ -425,7 +442,7 @@ contains
       call set_error_alloc(error, 'Error allocating m in read_chkpt', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     if (rank == 0) then
       if (allocated(common_data%exclude_bands)) nexclude = size(common_data%exclude_bands)
@@ -441,8 +458,8 @@ contains
       if (allocated(error)) then
         call prterr(error, ierr, istdout, istderr, common_data%comm)
         return
-      endif
-    endif
+      end if
+    end if
 
     ! scatter from m_matrix to m_matrix_local (cf overlap_read)
     call w90_readwrite_chkpt_dist(common_data%dis_manifold, common_data%wannier_data, &
@@ -453,14 +470,14 @@ contains
     if (allocated(error)) then
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
 
     deallocate (m, stat=istat)
     if (istat /= 0) then
       call set_error_alloc(error, 'Error deallocating m in read_chkpt', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
   end subroutine read_chkpt
 
   subroutine print_times(common_data, istdout)
@@ -493,7 +510,7 @@ contains
       call set_error_fatal(error, 'Error in k-point distribution, mpisize < 1', common_data%comm)
       call prterr(error, ierr, istdout, istderr, common_data%comm)
       return
-    endif
+    end if
     common_data%dist_kpoints = dist
   end subroutine set_kpoint_distribution
 end module w90_library_extra

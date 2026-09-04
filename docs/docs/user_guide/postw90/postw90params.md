@@ -299,7 +299,7 @@ axis.
 
 The default value is `gauss`.
 
-### `logical :: smr_fixed_en_width`
+### `real(kind=dp) :: smr_fixed_en_width`
 
 Energy width for the smearing function for the DOS. Used only if
 `adpt_smr` is `false`.
@@ -593,7 +593,7 @@ Sec. [Global variables](#global-variables)).
 Overrides the `adpt_smr_max` global variable (see
 Sec. [Global variables](#global-variables)).
 
-### `logical :: dos_smr_fixed_en_width`
+### `real(kind=dp) :: dos_smr_fixed_en_width`
 
 Overrides the `smr_fixed_en_width` global variable (see
 Sec. [Global variables](#global-variables)).
@@ -1041,7 +1041,7 @@ Sec. [Global variables](#global-variables)).
 Overrides the `adpt_smr_max` global variable (see
 Sec. [Global variables](#global-variables)).
 
-### `logical :: kubo_smr_fixed_en_width`
+### `real(kind=dp) :: kubo_smr_fixed_en_width`
 
 Overrides the `smr_fixed_en_width` global variable (see
 Sec. [Global variables](#global-variables)).
@@ -1285,7 +1285,7 @@ independent components of $\gamma_{abc}$ (antisymmetric in $ab$): $yzx$,
 $zxy$ ,$xyz$, $yzy$, $yzz$, $zxz$, $xyy$, $xyx$ and $zxx$. For tensors
 $C_{ab}$, $D_{ab}$, $\widetilde D_{ab}$, $K_{ab}$ the symmetric and
 antisymmetric components are writted. Thus, the columns 3 to 11 are
-marked as $xx$, $yy$, $zz$, $xy$, $xz$, $yz$, $x$, $y$, $z$, wich
+marked as $xx$, $yy$, $zz$, $xy$, $xz$, $yz$, $x$, $y$, $z$, which
 correspond ,e.g., for $D_{ab}$ to $D_{xx}$, $D_{yy}$, $D_{zz}$,
 $(D_{xy}+D_{yx})/2$, $(D_{xz}+D_{zx})/2$, $(D_{yz}+D_{zy})/2$,
 $(D_{yz}-D_{zy})/2$, $(D_{zx}-D_{xz})/2$, $(D_{xy}-D_{yx})/2$
@@ -1332,7 +1332,7 @@ If an inner energy window was specified, the default value is the upper
 bound of the inner energy window plus 0.6667. Otherwise it is the
 maximum energy eigenvalue stored in `seedname.eig` plus 0.6667.
 
-### `logical :: gyrotropic_smr_fixed_en_width`
+### `real(kind=dp) :: gyrotropic_smr_fixed_en_width`
 
 Overrides the `smr_fixed_en_width` global variable (see
 Sec. [Global variables](#global-variables)).
@@ -1342,7 +1342,7 @@ Sec. [Global variables](#global-variables)).
 Overrides the `smr_type` global variable (see
 Sec. [Global variables](#global-variables)).
 
-### `character(len=120) :: gyrotropic_degen_thresh`
+### `real(kind=dp) :: gyrotropic_degen_thresh`
 
 The threshould to eliminate degenerate bands from the calculation in
 order to avoid divergences.
@@ -1399,7 +1399,7 @@ For two-dimensional systems, the direction along which the system is
 non-periodic. It can assume the following values: `x` for a 2D system on
 the $yz$ plane, `y` for a 2D system on the $xz$ plane, `z` for a 2D
 system on the $xy$ plane, or `no` for a 3D system with periodicity along
-all threee directions.
+all three directions.
 
 This value is used when calculating the Seebeck coefficient, where the
 electrical conductivity tensor needs to be inverted. If the value is
@@ -1533,7 +1533,7 @@ Sec. [Global variables](#global-variables)).
 Overrides the `adpt_smr_max` global variable (see
 Sec. [Global variables](#global-variables)).
 
-### `logical :: boltz_dos_smr_fixed_en_width`
+### `real(kind=dp) :: boltz_dos_smr_fixed_en_width`
 
 Overrides the `smr_fixed_en_width` global variable (see
 Sec. [Global variables](#global-variables)).

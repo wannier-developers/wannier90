@@ -348,7 +348,7 @@
   <parameter tool="w90">
     <name>write_vdw_data</name>
     <type>L</type>
-    <description>To write data for futher processing by w90vdw utility</description>
+    <description>To write data for further processing by w90vdw utility</description>
     <groups>
       <group>job</group>
     </groups>
@@ -418,7 +418,6 @@
     <groups>
       <group>disentanglement</group>
     </groups>
-    <default>0.01</default>
     <required>False</required>
   </parameter>
   <parameter tool="w90">
@@ -428,7 +427,26 @@
     <groups>
       <group>disentanglement</group>
     </groups>
-    <default>0.95</default>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>dis_proj_auto</name>
+    <type>L</type>
+    <description>Determine dis_proj_min/max automatically via multi-Otsu thresholding</description>
+    <groups>
+      <group>disentanglement</group>
+    </groups>
+    <default>True</default>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>dis_proj_auto_num_classes</name>
+    <type>I</type>
+    <description>Number of classes for automatic projectability thresholds</description>
+    <groups>
+      <group>disentanglement</group>
+    </groups>
+    <default>5</default>
     <required>False</required>
   </parameter>
   <parameter tool="w90">
@@ -891,6 +909,39 @@
       <type>R</type>
     </types>
     <description>K-point path for the interpolated band structure</description>
+    <groups>
+      <group>plot</group>
+    </groups>
+    <dimensions>
+      <dim>*</dim>
+    </dimensions>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>explicit_kpath</name>
+    <types>
+      <type>R</type>
+      <type>R</type>
+      <type>R</type>
+    </types>
+    <description>Explicit k-point path for the interpolated band structure</description>
+    <groups>
+      <group>plot</group>
+    </groups>
+    <dimensions>
+      <dim>*</dim>
+    </dimensions>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>explicit_kpath_labels</name>
+    <types>
+      <type>S</type>
+      <type>R</type>
+      <type>R</type>
+      <type>R</type>
+    </types>
+    <description>Labels for the explicit k-point path</description>
     <groups>
       <group>plot</group>
     </groups>
@@ -2255,7 +2306,7 @@
     </groups>
   </parameter>
   <parameter tool="postw90">
-    <name optional_prefix="boltz_">smr_type</name>
+    <name optional_prefix="boltz_dos_">smr_type</name>
     <type>S</type>
     <description>Smearing type for the DOS</description>
     <groups>
@@ -2263,7 +2314,7 @@
     </groups>
   </parameter>
   <parameter tool="postw90">
-    <name optional_prefix="boltz_">adpt_smr</name>
+    <name optional_prefix="boltz_dos_">adpt_smr</name>
     <type>L</type>
     <description>Use adaptive smearing for the DOS</description>
     <groups>
@@ -2271,7 +2322,7 @@
     </groups>
   </parameter>
   <parameter tool="postw90">
-    <name optional_prefix="boltz_">adpt_smr_fac</name>
+    <name optional_prefix="boltz_dos_">adpt_smr_fac</name>
     <type>R</type>
     <description>Adaptive smearing prefactor</description>
     <groups>
@@ -2279,7 +2330,7 @@
     </groups>
   </parameter>
   <parameter tool="postw90">
-    <name optional_prefix="boltz_">adpt_smr_max</name>
+    <name optional_prefix="boltz_dos_">adpt_smr_max</name>
     <type units="eV">P</type>
     <description>Maximum allowed value for the adaptive energy smearing</description>
     <groups>
@@ -2287,7 +2338,7 @@
     </groups>
   </parameter>
   <parameter tool="postw90">
-    <name optional_prefix="boltz_">fixed_en_width</name>
+    <name optional_prefix="boltz_dos_">smr_fixed_en_width</name>
     <type units="eV">P</type>
     <description>Energy smearing (if non-adaptive) for the DOS</description>
     <groups>

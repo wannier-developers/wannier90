@@ -1,15 +1,28 @@
 !-*- mode: F90 -*-!
 !------------------------------------------------------------!
-! This file is distributed as part of the Wannier90 code and !
-! under the terms of the GNU General Public License. See the !
-! file `LICENSE' in the root directory of the Wannier90      !
-! distribution, or http://www.gnu.org/copyleft/gpl.txt       !
+! Copyright (C) 2026 Wannier Developer Group                 !
 !                                                            !
-! The webpage of the Wannier90 code is www.wannier.org       !
+! This library is free software; you can redistribute it     !
+! and/or modify it under the terms of the GNU Lesser General !
+! Public License as published by the Free Software           !
+! Foundation; either version 2.1 of the License, or (at your !
+! option) any later version.                                 !
 !                                                            !
-! The Wannier90 code is hosted on GitHub:                    !
+! This library is distributed in the hope that it will be    !
+! useful,but WITHOUT ANY WARRANTY; without even the implied  !
+! warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR    !
+! PURPOSE.  See the GNU Lesser General Public License for    !
+! more details.                                              !
 !                                                            !
-! https://github.com/wannier-developers/wannier90            !
+! You should have received a copy of the GNU Lesser General  !
+! Public License along with this library; if not, see        !
+! <https://www.gnu.org/licenses/>.                           !
+!                                                            !
+! The webpage of the Wannier90 code is                       !
+! <https://www.wannier.org>.                                 !
+!                                                            !
+! The Wannier90 code is hosted on GitHub                     !
+! <https://github.com/wannier-developers/wannier90>          !
 !------------------------------------------------------------!
 !                                                            !
 !  w90_types: derived types encapsulating data required by   !
@@ -128,6 +141,8 @@ module w90_types
     integer :: higher_order_n = 1
     logical :: higher_order_nearest_shells = .false. ! experimental feature
     !! A simpler algorithm of determining bvectors
+    logical :: kmesh_shell_from_file = .false.
+    !! allow specifying b-vector shells from file (for complex cases where the automatic procedure fails)
     logical :: skip_B1_tests = .false.
     !! do not check the B1 condition
     integer, allocatable :: shell_list(:)
@@ -170,15 +185,22 @@ module w90_types
     !!==================================================
     !! Contains derived information about the kmesh
     !!==================================================
-    integer              :: nnh           ! the number of b-directions (bka)
-    integer              :: nntot         ! total number of neighbours for each k-point
-    integer, allocatable :: nnlist(:, :)   ! list of neighbours for each k-point
+    integer              :: nnh               ! the number of b-directions (bka)
+    integer              :: nntot             ! total number of neighbours for each k-point
+    integer, allocatable :: nnlist(:, :)      ! list of neighbours for each k-point
     integer, allocatable :: neigh(:, :)
-    integer, allocatable :: nncell(:, :, :) ! gives BZ of each neighbour of each k-point
+    integer, allocatable :: nncell(:, :, :)   ! gives BZ of each neighbour of each k-point
+    ! JJ the following two arrays allow the Stengel-Spalding method to be used without sorting b-vectors globally
+    ! the order of b-vectors is explicit in ".mmn" files, but unfortunately not in ".uHu" files
+    ! these arrays could replace sorting bk(:,:, ik), but this is not exploited now
+    ! these are alloc'd and assigned only in the use_ss_functional=t case
+    integer, allocatable :: nnord(:, :)       ! ordering of b-vectors: bk(:,nnord(nn,ik),ik) = bk(:,nn,1)
+    integer, allocatable :: nninv(:, :)       ! ordering of b-vectors: bk(:,nninv(nn,ik),1)  = bk(:,nn,ik)
+    integer, allocatable :: nnrev(:, :)       ! ordering of b-vectors: bk(:,nnrev(nn,ik),ik) = - bk(:,nn,1) (opposite vec)
     real(kind=dp)              :: wbtot
-    real(kind=dp), allocatable :: wb(:)         ! weights associated with neighbours of each k-point
-    real(kind=dp), allocatable :: bk(:, :, :)     ! the b-vectors that go from each k-point to its neighbours
-    real(kind=dp), allocatable :: bka(:, :)      ! the b-directions from 1st k-point to its neighbours
+    real(kind=dp), allocatable :: wb(:)       ! weights associated with neighbours of each k-point
+    real(kind=dp), allocatable :: bk(:, :, :) ! the b-vectors that go from each k-point to its neighbours
+    real(kind=dp), allocatable :: bka(:, :)   ! the b-directions from 1st k-point to its neighbours
     logical :: explicit_nnkpts
     !! nnkpts block is in the input file (allowed only for post-proc setup)
   end type kmesh_info_type
@@ -198,12 +220,19 @@ module w90_types
     !! upper bound of the disentanglement inner (frozen) window
     logical :: frozen_states = .false.
     !! whether to use energy frozen window, i.e., froz_min/froz_max
-    real(kind=dp) :: proj_min
+    real(kind=dp) :: proj_min = -1.0_dp
     !! lower threshold of the projectability disentanglement, below are discarded
-    real(kind=dp) :: proj_max
+    !! (negative = unset: set explicitly or determined automatically via proj_auto)
+    real(kind=dp) :: proj_max = -1.0_dp
     !! upper threshold of the projectability disentanglement, equal and above are frozen
+    !! (negative = unset: set explicitly or determined automatically via proj_auto)
     logical :: frozen_proj
     !! whether to use projectability frozen window, i.e., proj_min/proj_max
+    logical :: proj_auto = .true.
+    !! whether to determine proj_min/proj_max automatically via multi-Otsu thresholding
+    !! (ignored when proj_min/proj_max are set explicitly)
+    integer :: proj_auto_num_classes = 5
+    !! number of classes for the automatic multi-Otsu projectability thresholds
     ! disentangle parameters
     ! Used by plot, hamiltonian, wannierise, postw90_common, get_oper - not read
     integer, allocatable :: ndimwin(:)
@@ -274,14 +303,14 @@ module w90_types
     ! integer data
     integer, allocatable :: i1d(:)
     integer, allocatable :: i2d(:, :)
-    integer :: idata
+    integer, allocatable :: idata
     ! logical data
     logical, allocatable :: l1d(:)
-    logical :: ldata
+    logical, allocatable :: ldata
     ! fp data
     real(kind=dp), allocatable :: r1d(:)
     real(kind=dp), allocatable :: r2d(:, :)
-    real(kind=dp) :: rdata
+    real(kind=dp), allocatable :: rdata
   end type settings_data
 
   type settings_type

@@ -1,3 +1,28 @@
+//
+// Copyright (C) 2026 Wannier Developer Group
+//
+// This library is free software; you can redistribute it
+// and/or modify it under the terms of the GNU Lesser General
+// Public License as published by the Free Software
+// Foundation; either version 2.1 of the License, or (at your
+// option) any later version.
+//
+// This library is distributed in the hope that it will be
+// useful,but WITHOUT ANY WARRANTY; without even the implied
+// warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+// PURPOSE.  See the GNU Lesser General Public License for
+// more details.
+//
+// You should have received a copy of the GNU Lesser General
+// Public License along with this library; if not, see
+// <https://www.gnu.org/licenses/>.
+//
+// The webpage of the Wannier90 code is
+// <https://www.wannier.org>.
+//
+// The Wannier90 code is hosted on GitHub
+// <https://github.com/wannier-developers/wannier90>
+//
 
 extern "C" {
         #include "wannier90.h"
@@ -26,8 +51,12 @@ void reade(string, int, int, double*);
 
 int main(int argc, char* argv[]) {
 
-        // check if win file exists
-        if (!((argc == 2) && (filesystem::exists(argv[1])))){
+#ifdef MPI
+        // before argv parsing: MPI_Init may consume launcher-added arguments
+        MPI_Init(&argc, &argv);
+#endif
+        // check command-line argument and input file existence
+        if ((argc != 2) || (!filesystem::exists(argv[1]))) {
                 cerr << "usage: " << argv[0] << " xxx.win" << endl;
                 exit(1);
         }
@@ -40,17 +69,18 @@ int main(int argc, char* argv[]) {
         winfile.close();
 
         // clean up win format
-        regex regexp { R"(\#.*|\!.*)" }; // remove comments
+        regex regexp { R"([#!].*)" }; // remove comments
         filestring = regex_replace(filestring, regexp, string(""));
         regexp = { R"(:|=)" }; // remove define/assign
         filestring = regex_replace(filestring, regexp, string(""));
         regexp = { R"(^ *)" }; // remove define/assign
         filestring = regex_replace(filestring, regexp, string(""));
 
-        regexp = { R"((.*).win)" }; // remove define/assign
+        regexp = { R"(^(.*)\.win$)" };
         smatch match;
         string fn { argv[1] };
         regex_search(fn, match, regexp);
+        assert(!match.empty());
         string root = match[1];
 
         double uc[3][3];
@@ -73,22 +103,27 @@ int main(int argc, char* argv[]) {
 
         w90_data w90glob;
         w90_create(&w90glob);
+#ifdef MPI
+        w90_set_comm(w90glob, MPI_COMM_WORLD);
+#endif
 
         w90_set_option_double2d(w90glob, "kpoints", &kpt[0][0], nk, 3);
         w90_set_option_int1d(w90glob, "mp_grid", nkabc, 3);
         w90_set_option_int(w90glob, "num_bands", nb);
-        w90_set_option_int(w90glob, "num_kpts", nk);
         w90_set_option_int(w90glob, "num_wann", nw);
         w90_set_option_double2d(w90glob, "unit_cell_cart", &uc[0][0], 3, 3);
+        w90_set_option_logical(w90glob, "dump_inputs", true);
 
         int ierr;
-        w90_input_setopt(w90glob, (char*)root.c_str(), &ierr); // process necessary library options
+        w90_input_setopt(w90glob, root.c_str(), &ierr); // process necessary library options
+        assert(ierr == 0);
 
         w90_input_reader(w90glob, &ierr); // process any other options
         assert(ierr == 0);
 
         int nnfd;
-        w90_get_nn(w90glob, &nnfd); // return number of NN in FD scheme
+        w90_get_nn(w90glob, &nnfd, &ierr); // return number of NN in FD scheme
+        assert(ierr == 0);
         cout << nnfd <<endl;
 
         // prepare nnkp and gkpb arrans
@@ -102,16 +137,16 @@ int main(int argc, char* argv[]) {
         int* gkpbdata = new int[nk * nnfd * 3];
         int*** gkpb = new int**[nnfd];
         for (int j = 0; j < nnfd; ++j) {
-                gkpb[j] = new int*[nk * nnfd];
-
+                gkpb[j] = new int*[nk];
                 for (int i = 0; i < nk; ++i) {
-                        gkpb[j][i] = new int[3];
                         gkpb[j][i] = &gkpbdata[j * nk * 3 + i * 3];
                 }
         }
 
-        w90_get_nnkp(w90glob, &nnkp[0][0]); // return indexes of NN k-points in FD scheme
-        w90_get_gkpb(w90glob, &gkpb[0][0][0]);
+        w90_get_nnkp(w90glob, &nnkp[0][0], &ierr); // return indexes of NN k-points in FD scheme
+        assert(ierr == 0);
+        w90_get_gkpb(w90glob, &gkpb[0][0][0], &ierr);
+        assert(ierr == 0);
 
         // printout nnkp data for testing
         for (int i = 0; i < nk; ++i) {
@@ -127,11 +162,11 @@ int main(int argc, char* argv[]) {
         complex<double>* adata = new complex<double>[nb * nw * nk];
         complex<double>* mdata = new complex<double>[nb * nb * nk * nnfd];
         complex<double>* umat = new complex<double>[nw * nw * nk];
-        double* edata = new double[nb * nk];
+        double* edata = new double[nb * nk]();
 
-        w90_set_m_local(w90glob, mdata); // m matrix
-        w90_set_u_matrix(w90glob, umat); // results returned here
-        w90_set_u_opt(w90glob, adata);   // initial projections
+        w90_set_m_local(w90glob, reinterpret_cast<_Complex double*>(mdata)); // m matrix
+        w90_set_u_matrix(w90glob, reinterpret_cast<_Complex double*>(umat)); // results returned here
+        w90_set_u_opt(w90glob, reinterpret_cast<_Complex double*>(adata));   // initial projections
         w90_set_eigval(w90glob, edata);  // contains eigenvalues
 
         fn = root + ".mmn";
@@ -141,9 +176,11 @@ int main(int argc, char* argv[]) {
         reada(fn, nk, nb, nw, adata);
 
         fn = root + ".eig";
+        assert(filesystem::exists(fn) || nb == nw); // disentanglement requires eigenvalues
         if (filesystem::exists(fn)) reade(fn, nk, nb, edata);
 
         w90_disentangle(w90glob, &ierr);
+        assert(ierr == 0);
         w90_project_overlap(w90glob, &ierr);
         assert(ierr == 0);
 
@@ -152,10 +189,13 @@ int main(int argc, char* argv[]) {
 
         double wannier_ctr[nw][3];
         double wannier_spr[nw];
-        w90_get_centres(w90glob, wannier_ctr);
+        w90_get_centres(w90glob, &wannier_ctr[0][0]);
         w90_get_spreads(w90glob, wannier_spr);
         w90_delete(&w90glob);
 
+#ifdef MPI
+        MPI_Finalize();
+#endif
         return 0;
 }
 
@@ -179,7 +219,7 @@ int nband(string filestring) {
 
 void rlat(double rlat[][3], string filestring) {
         // unit cell specification
-        regex latticeregex(R"((begin unit_cell_cart\s*)\n\s*(bohr)?\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(end unit_cell_cart))", std::regex_constants::icase);
+        regex latticeregex(R"((begin unit_cell_cart\s*)\n\s*(bohr|ang)?\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(-?\d*\.\d+)\s*\n?\s*(end unit_cell_cart))", std::regex_constants::icase);
         smatch latticematch;
         regex_search(filestring, latticematch, latticeregex);
         assert(!latticematch.empty());
@@ -228,14 +268,17 @@ void kpts(double kpts[][3], int nkexpected, string filestring) {
         assert(!kptmatch.empty());
         stringstream kstream(kptmatch[1]);
         int nkfound { 0 };
-        double kx, ky, kz;
-        kstream >> kx >> ky >> kz;
-        while (kstream) {
+        string line;
+        while (getline(kstream, line)) {
+                if (line.empty()) continue;
+                stringstream linestream(line);
+                double kx, ky, kz;
+                if (!(linestream >> kx >> ky >> kz)) continue;
+                assert(nkfound < nkexpected);
                 kpts[nkfound][0] = kx;
                 kpts[nkfound][1] = ky;
                 kpts[nkfound][2] = kz;
                 nkfound++;
-                kstream >> kx >> ky >> kz;
         }
         assert(nkfound == nkexpected);
 }
@@ -254,30 +297,26 @@ void readm(string filename, int** nnkp, int*** gkpb, int nkexpect, int nbexpect,
                 for (int jk = 0; jk < nnexpect; ++jk) {
                         int tk, tkp, tx, ty, tz;
                         mfile >> tk >> tkp >> tx >> ty >> tz;
-                        if (mfile) {
+                        assert(mfile);
+                        assert(tk == ik + 1);
 
-                                // some of the examples have reordered m matrix files
-                                int kk;
-                                for (kk = 0; kk < nnexpect; ++kk) {
-                                        if (nnkp[kk][ik] == tkp && tx == gkpb[kk][ik][0] && ty == gkpb[kk][ik][1] && tz == gkpb[kk][ik][2]) break;
-                                }
+                        // some of the examples have reordered m matrix files
+                        int kk;
+                        for (kk = 0; kk < nnexpect; ++kk) {
+                                if (nnkp[kk][ik] == tkp && tx == gkpb[kk][ik][0] && ty == gkpb[kk][ik][1] && tz == gkpb[kk][ik][2]) break;
+                        }
+                        assert(kk < nnexpect); // (k, k+b) pair in file must exist in FD scheme
 
-                                assert(tk == ik + 1);
-                                assert(tkp == nnkp[kk][ik]);
-                                assert(tx == gkpb[kk][ik][0]);
-                                assert(ty == gkpb[kk][ik][1]);
-                                assert(tz == gkpb[kk][ik][2]);
-
-                                int ctr = 0;
-                                int off = (ik * nnexpect + kk) * nbexpect * nbexpect;
-                                for (int ib = 0; ib < nbexpect; ++ib) {
-                                        for (int jb = 0; jb < nbexpect; ++jb) {
-                                                double r, c;
-                                                mfile >> r >> c;
-                                                m[off + ctr++] = complex<double>(r, c);
-                                        }
+                        int ctr = 0;
+                        int off = (ik * nnexpect + kk) * nbexpect * nbexpect;
+                        for (int ib = 0; ib < nbexpect; ++ib) {
+                                for (int jb = 0; jb < nbexpect; ++jb) {
+                                        double r, c;
+                                        mfile >> r >> c;
+                                        m[off + ctr++] = complex<double>(r, c);
                                 }
                         }
+                        assert(mfile);
                 }
         }
         mfile.close();
@@ -299,12 +338,11 @@ void reada(string filename, int nkexpect, int nbexpect, int nwexpect, complex<do
                                 double r, c;
                                 int tb, tk, tw;
                                 afile >> tb >> tw >> tk >> r >> c;
-                                if (afile) {
-                                        assert(tb == ib + 1);
-                                        assert(tk == ik + 1);
-                                        assert(tw == iw + 1);
-                                        a[ctr++] = complex<double>(r, c);
-                                }
+                                assert(afile);
+                                assert(tb == ib + 1);
+                                assert(tk == ik + 1);
+                                assert(tw == iw + 1);
+                                a[ctr++] = complex<double>(r, c);
                         }
                 }
         }
@@ -319,11 +357,10 @@ void reade(string filename, int nkexpect, int nbexpect, double* e) {
                         double r;
                         int tb, tk;
                         efile >> tb >> tk >> r;
-                        if (efile) {
-                                assert(tb == ib + 1);
-                                assert(tk == ik + 1);
-                                e[ctr++] = r;
-                        }
+                        assert(efile);
+                        assert(tb == ib + 1);
+                        assert(tk == ik + 1);
+                        e[ctr++] = r;
                 }
         }
         efile.close();

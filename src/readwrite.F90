@@ -1,15 +1,28 @@
 !-*- mode: F90 -*-!
 !------------------------------------------------------------!
-! This file is distributed as part of the Wannier90 code and !
-! under the terms of the GNU General Public License. See the !
-! file `LICENSE' in the root directory of the Wannier90      !
-! distribution, or http://www.gnu.org/copyleft/gpl.txt       !
+! Copyright (C) 2026 Wannier Developer Group                 !
 !                                                            !
-! The webpage of the Wannier90 code is www.wannier.org       !
+! This library is free software; you can redistribute it     !
+! and/or modify it under the terms of the GNU Lesser General !
+! Public License as published by the Free Software           !
+! Foundation; either version 2.1 of the License, or (at your !
+! option) any later version.                                 !
 !                                                            !
-! The Wannier90 code is hosted on GitHub:                    !
+! This library is distributed in the hope that it will be    !
+! useful,but WITHOUT ANY WARRANTY; without even the implied  !
+! warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR    !
+! PURPOSE.  See the GNU Lesser General Public License for    !
+! more details.                                              !
 !                                                            !
-! https://github.com/wannier-developers/wannier90            !
+! You should have received a copy of the GNU Lesser General  !
+! Public License along with this library; if not, see        !
+! <https://www.gnu.org/licenses/>.                           !
+!                                                            !
+! The webpage of the Wannier90 code is                       !
+! <https://www.wannier.org>.                                 !
+!                                                            !
+! The Wannier90 code is hosted on GitHub                     !
+! <https://github.com/wannier-developers/wannier90>          !
 !------------------------------------------------------------!
 !                                                            !
 !  w90_readwrite: input parsing and information printout     !
@@ -71,6 +84,7 @@ module w90_readwrite
   public :: w90_readwrite_read_ws_data
   public :: w90_readwrite_set_kmesh
   public :: w90_readwrite_write_header
+  public :: w90_readwrite_write_win
 
   private :: w90_readwrite_set_atoms
 
@@ -110,8 +124,8 @@ contains
     if (found) then
       if (unlucky_rank > 0) then
         print_output%timing_level = -unlucky_rank
-      endif
-    endif
+      end if
+    end if
 
     call w90_readwrite_get_keyword(settings, 'iprint', found, error, comm, &
                                    i_value=print_output%iprint)
@@ -166,8 +180,8 @@ contains
         return
       else if (length_unit .eq. 'bohr') then
         lenconfac = 1.0_dp/bohr
-      endif
-    endif
+      end if
+    end if
 
     ! Length unit (ang --> Ang, bohr --> Bohr) set to uppercase for printout
     ic = ichar(length_unit(1:1))
@@ -195,7 +209,7 @@ contains
     else if (num_wann <= 0) then
       call set_error_input(error, 'Error: num_wann must be greater than zero', comm)
       return
-    endif
+    end if
   end subroutine w90_readwrite_read_num_wann
 
   subroutine w90_readwrite_read_total_bands(settings, total_bands, error, comm)
@@ -215,20 +229,22 @@ contains
     if (allocated(error)) return
   end subroutine w90_readwrite_read_total_bands
 
-  subroutine w90_readwrite_read_distk(settings, distk, nkin, error, comm)
+  subroutine w90_readwrite_read_distk(settings, distk, nkin, stdout, error, comm)
     !! Read MPI distribution of k-points
     !! The array to be read must have num_kpt entries, with each entry being
     !! the MPI rank to which each k-point is assigned
-    use w90_error, only: w90_error_type, set_error_input, set_error_alloc
+    use w90_error, only: w90_error_type, set_error_input, set_error_alloc, set_error_fatal
+    use w90_comms, only: mpirank
     implicit none
 
     integer, allocatable, intent(inout) :: distk(:)
     integer, intent(in) :: nkin
+    integer, intent(in) :: stdout
     type(settings_type), intent(inout) :: settings
     type(w90_comm_type), intent(in) :: comm
     type(w90_error_type), allocatable, intent(out) :: error
 
-    integer :: nk
+    integer :: ik, nk, ierr
     logical :: found
 
     found = .false.
@@ -236,20 +252,43 @@ contains
     call w90_readwrite_get_range_vector(settings, 'distk', found, nk, .true., error, comm)
     if (allocated(error)) return
 
+    if (found .and. allocated(settings%in_data)) then ! distk is valid only in library mode, prevent .win abuse
+      call set_error_input(error, 'Error: distk is not a .win file input token', comm)
+      return
+    end if
+
     if (found) then
       if (nk /= nkin) then
         call set_error_input(error, 'Error: incorrect length of k-distribution (distk)', comm)
         return
-      endif
-      allocate (distk(nkin))
+      end if
+      allocate (distk(nkin), stat=ierr)
+      if (ierr /= 0) then
+        call set_error_alloc(error, 'Error in allocating distk in w90_readwrite_read_distk', comm)
+        return
+      end if
       call w90_readwrite_get_range_vector(settings, 'distk', found, nk, .false., error, comm, distk)
       if (allocated(error)) return
+
+      do ik = 1, nkin
+        if (distk(ik) < 0 .or. distk(ik) >= mpisize(comm)) then
+          call set_error_fatal(error, 'Rank in distk table outside of mpi_size in w90_readwrite_read_distk', comm)
+          return
+        end if
+      end do
     else
-      ! fixme JJ, some output might be helpful here
-      allocate (distk(nkin))
+      if (mpirank(comm) == 0) then
+        write (stdout, '(a)') 'Note: no parallel distribution provided (option distk missing)'
+        write (stdout, '(a)') 'Note: all k-points handled by MPI rank 0'
+      end if
+      allocate (distk(nkin), stat=ierr)
+      if (ierr /= 0) then
+        call set_error_alloc(error, 'Error in allocating distk in w90_readwrite_read_distk', comm)
+        return
+      end if
       distk = 0 ! default to no distribution if not specified
     end if
-  endsubroutine w90_readwrite_read_distk
+  end subroutine w90_readwrite_read_distk
 
   subroutine w90_readwrite_read_exclude_bands(settings, exclude_bands, num_exclude_bands, error, &
                                               comm)
@@ -275,20 +314,20 @@ contains
       if (num_exclude_bands < 1) then
         call set_error_input(error, 'Error: problem reading exclude_bands', comm)
         return
-      endif
+      end if
       allocate (exclude_bands(num_exclude_bands), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, &
                              'Error allocating exclude_bands in w90_readwrite_read_exclude_bands', comm)
         return
-      endif
+      end if
       call w90_readwrite_get_range_vector(settings, 'exclude_bands', found, num_exclude_bands, &
                                           .false., error, comm, exclude_bands)
       if (allocated(error)) return
       if (any(exclude_bands < 1)) then
         call set_error_input(error, 'Error: exclude_bands must contain positive numbers', comm)
         return
-      endif
+      end if
     end if
   end subroutine w90_readwrite_read_exclude_bands
 
@@ -320,11 +359,11 @@ contains
           call set_error_input(error, &
                                'Error: num_bands must be greater than or equal to num_wann', comm)
           return
-        endif
+        end if
       else
         num_bands = num_wann
-      endif
-    endif
+      end if
+    end if
   end subroutine w90_readwrite_read_num_bands
 
   subroutine w90_readwrite_read_gamma_only(settings, gamma_only, num_kpts, error, comm)
@@ -351,7 +390,7 @@ contains
     if (gamma_only .and. (num_kpts .ne. 1)) then
       call set_error_input(error, 'Error: gamma_only is true, but num_kpts > 1', comm)
       return
-    endif
+    end if
   end subroutine w90_readwrite_read_gamma_only
 
   subroutine w90_readwrite_read_mp_grid(settings, pw90_effective_model, mp_grid, num_kpts, error, &
@@ -411,13 +450,13 @@ contains
       w90_system%spinors = ltmp
     else
       w90_system%spinors = .false.
-    endif
+    end if
     ! We need to know if the bands are double degenerate due to spin, e.g. when calculating DOS
     if (w90_system%spinors) then
       w90_system%num_elec_per_state = 1
     else
       w90_system%num_elec_per_state = 2 ! the default
-    endif
+    end if
 
     call w90_readwrite_get_keyword(settings, 'num_elec_per_state', found, error, comm, &
                                    i_value=itmp)
@@ -432,9 +471,9 @@ contains
           return
         else
           w90_system%num_elec_per_state = itmp
-        endif
-      endif
-    endif
+        end if
+      end if
+    end if
 
     call w90_readwrite_get_keyword(settings, 'num_valence_bands', found, error, comm, &
                                    i_value=w90_system%num_valence_bands)
@@ -442,12 +481,12 @@ contains
     if (found .and. (w90_system%num_valence_bands .le. 0)) then
       call set_error_input(error, 'Error: num_valence_bands should be greater than zero', comm)
       return
-    endif
+    end if
   end subroutine w90_readwrite_read_system
 
   subroutine w90_readwrite_read_kpath(settings, kpoint_path, path_found, bands_plot, error, comm)
     !! Read band plotting path variables: "kpoint_path" and "bands_num_points"
-    use w90_error, only: w90_error_type, set_error_input, set_error_alloc
+    use w90_error, only: w90_error_type, set_error_input, set_error_alloc, set_error_dealloc
     implicit none
 
     logical, intent(in) :: bands_plot
@@ -467,18 +506,34 @@ contains
     if (allocated(error)) return
     if (path_found) then
       bands_num_spec_points = i_temp*2
-      if (allocated(kpoint_path%labels)) deallocate (kpoint_path%labels)
+      if (allocated(kpoint_path%labels)) then
+        deallocate (kpoint_path%labels, stat=ierr)
+        if (ierr /= 0) then
+          call set_error_dealloc(error, 'Error deallocating kpoint_path%labels &
+          & in w90_readwrite_read_kpath', comm)
+          return
+        end if
+      end if
       allocate (kpoint_path%labels(bands_num_spec_points), stat=ierr)
       if (ierr /= 0) then
-        call set_error_alloc(error, 'Error allocating labels in w90_wannier90_readwrite_read', comm)
+        call set_error_alloc(error, 'Error allocating kpoint_path%labels in &
+        & w90_readwrite_read_kpath', comm)
         return
-      endif
-      if (allocated(kpoint_path%points)) deallocate (kpoint_path%points)
+      end if
+      if (allocated(kpoint_path%points)) then
+        deallocate (kpoint_path%points, stat=ierr)
+        if (ierr /= 0) then
+          call set_error_dealloc(error, 'Error deallocating kpoint_path%points in &
+          & w90_readwrite_read_kpath', comm)
+          return
+        end if
+      end if
       allocate (kpoint_path%points(3, bands_num_spec_points), stat=ierr)
       if (ierr /= 0) then
-        call set_error_alloc(error, 'Error allocating points in w90_wannier90_readwrite_read', comm)
+        call set_error_alloc(error, 'Error allocating kpoint_path%points&
+        & in w90_readwrite_read_kpath', comm)
         return
-      endif
+      end if
       call w90_readwrite_get_keyword_kpath(settings, kpoint_path, error, comm)
       if (allocated(error)) return
     end if
@@ -490,12 +545,12 @@ contains
       if (kpoint_path%num_points_first_segment < 0) then
         call set_error_input(error, 'Error: bands_num_points must be positive', comm)
         return
-      endif
-    endif
+      end if
+    end if
   end subroutine w90_readwrite_read_kpath
 
   subroutine w90_readwrite_read_explicit_kpath(settings, kpoint_path, ok, bands_plot, bohr, error, comm)
-    use w90_error, only: w90_error_type, set_error_input, set_error_alloc
+    use w90_error, only: w90_error_type, set_error_input, set_error_alloc, set_error_dealloc
     implicit none
     logical, intent(in) :: bands_plot
     type(kpoint_path_type), intent(inout) :: kpoint_path
@@ -505,29 +560,44 @@ contains
     type(w90_comm_type), intent(in) :: comm
     type(settings_type), intent(inout) :: settings
 
-    integer :: i_temp, ierr, bands_num_spec_points
+    integer :: ierr, bands_num_spec_points
     logical :: found
 
     bands_num_spec_points = 0
-    kpoint_path%bands_kpt_explicit = .false.
     call w90_readwrite_get_block_length(settings, 'explicit_kpath_labels', found, bands_num_spec_points, error, comm)
     if (allocated(error)) return
     if (found) then
       ok = .true.
       kpoint_path%bands_kpt_explicit = .true.
 !      bands_num_spec_points = i_temp*2
-      if (allocated(kpoint_path%labels)) deallocate (kpoint_path%labels)
+      if (allocated(kpoint_path%labels)) then
+        deallocate (kpoint_path%labels, stat=ierr)
+        if (ierr /= 0) then
+          call set_error_dealloc(error, 'Error deallocating kpoint_path%labels &
+          & in w90_readwrite_read_explicit_kpath', comm)
+          return
+        end if
+      end if
       allocate (kpoint_path%labels(bands_num_spec_points), stat=ierr)
       if (ierr /= 0) then
-        call set_error_alloc(error, 'Error allocating explicit_kpath labels in w90_wannier90_readwrite_read', comm)
+        call set_error_alloc(error, 'Error allocating kpoint_path%labels &
+        & in w90_readwrite_read_explicit_kpath', comm)
         return
-      endif
-      if (allocated(kpoint_path%points)) deallocate (kpoint_path%points)
+      end if
+      if (allocated(kpoint_path%points)) then
+        deallocate (kpoint_path%points, stat=ierr)
+        if (ierr /= 0) then
+          call set_error_dealloc(error, 'Error deallocating kpoint_path%points &
+          & in w90_readwrite_read_explicit_kpath', comm)
+          return
+        end if
+      end if
       allocate (kpoint_path%points(3, bands_num_spec_points), stat=ierr)
       if (ierr /= 0) then
-        call set_error_alloc(error, 'Error allocating explicit kpoint labels in w90_wannier90_readwrite_read', comm)
+        call set_error_alloc(error, 'Error allocating kpoint_path%points &
+        & in w90_readwrite_read_explicit_kpath', comm)
         return
-      endif
+      end if
       call w90_readwrite_get_keyword_explicit_kpath(settings, kpoint_path, error, comm)
       if (allocated(error)) return
       call w90_readwrite_read_explicit_kpath_points(settings, kpoint_path%bands_kpt_frac, bohr, &
@@ -581,7 +651,7 @@ contains
       n = 1
       fermi_energy_step = 0.0_dp
       fermi_energy_min = fermi_energy
-    endif
+    end if
 
     call w90_readwrite_get_keyword(settings, 'fermi_energy_min', fermi_energy_scan, error, comm, &
                                    r_value=fermi_energy_min)
@@ -591,7 +661,7 @@ contains
         call set_error_input(error, &
                              'Error: Cannot specify both fermi_energy and fermi_energy_min', comm)
         return
-      endif
+      end if
 
       call w90_readwrite_get_keyword(settings, 'fermi_energy_max', found, error, comm, &
                                      r_value=fermi_energy_max)
@@ -602,7 +672,7 @@ contains
         call set_error_input(error, &
                              'Error: fermi_energy_max must be larger than fermi_energy_min', comm)
         return
-      endif
+      end if
 
       call w90_readwrite_get_keyword(settings, 'fermi_energy_step', found, error, comm, &
                                      r_value=fermi_energy_step)
@@ -612,21 +682,21 @@ contains
       else if (found .and. fermi_energy_step <= 0.0_dp) then
         call set_error_input(error, 'Error: fermi_energy_step must be positive', comm)
         return
-      endif
+      end if
 
       n = nint(abs((fermi_energy_max - fermi_energy_min)/fermi_energy_step)) + 1
       fermi_energy_step = (fermi_energy_max - fermi_energy_min)/real(n - 1, dp)
-    endif
+    end if
 
     allocate (fermi_energy_list(n), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, &
                            'Error allocating fermi_energy_list in w90_readwrite_read_fermi_energy', comm)
       return
-    endif
+    end if
     do i = 1, n
       fermi_energy_list(i) = fermi_energy_min + (i - 1)*fermi_energy_step
-    enddo
+    end do
   end subroutine w90_readwrite_read_fermi_energy
 
   subroutine w90_readwrite_read_ws_data(settings, ws_region, error, comm)
@@ -670,14 +740,13 @@ contains
       if (any(ws_region%ws_search_size <= 0)) then
         call set_error_input(error, 'Error: ws_search_size elements must be greater than zero', comm)
         return
-      endif
+      end if
     end if
   end subroutine w90_readwrite_read_ws_data
 
   subroutine w90_readwrite_read_eigvals(eig_found, eigval, num_bands, num_kpts, stdout, &
                                         seedname, error, comm)
     !! Read the eigenvalues from wannier.eig
-    ! fixme (jj) consider relocating to library_extra
     use w90_error, only: w90_error_type, set_error_file, set_error_file, set_error_alloc
 
     implicit none
@@ -716,7 +785,7 @@ contains
             call set_error_file(error, 'w90_wannier90_readwrite_read: mismatch in '//trim(seedname)//'.eig', comm)
             return
           end if
-        enddo
+        end do
       end do
       close (eig_unit)
     end if
@@ -743,6 +812,7 @@ contains
 
     ! local
     logical :: found, found2
+    logical :: found_proj_min, found_proj_max, found_proj_auto, found_num_classes
 
     call w90_readwrite_get_keyword(settings, 'dis_win_min', found, error, comm, &
                                    r_value=dis_manifold%win_min)
@@ -756,7 +826,7 @@ contains
       call set_error_input(error, &
                            'Error: w90_readwrite_read_dis_manifold: check disentanglement windows (win_max < win_min !)', comm)
       return
-    endif
+    end if
 
     call w90_readwrite_get_keyword(settings, 'dis_froz_max', found, error, comm, &
                                    r_value=dis_manifold%froz_max)
@@ -771,11 +841,11 @@ contains
     if (dis_manifold%froz_max .lt. dis_manifold%froz_min) then
       call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: check disentanglement frozen windows', comm)
       return
-    endif
+    end if
     if (found2 .and. .not. found) then
       call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: found dis_froz_min but not dis_froz_max', comm)
       return
-    endif
+    end if
 
     ! ndimwin/lwindow are not read
 
@@ -788,30 +858,84 @@ contains
                                    l_value=dis_manifold%frozen_proj)
     if (allocated(error)) return
 
-    ! default values for proj_min and proj_max
-    dis_manifold%proj_min = 0.01_dp; dis_manifold%proj_max = 0.95_dp
-    call w90_readwrite_get_keyword(settings, 'dis_proj_min', found, error, comm, &
+    ! proj_min/proj_max have no defaults: they are set explicitly or determined
+    ! automatically (dis_proj_auto, on by default)
+    call w90_readwrite_get_keyword(settings, 'dis_proj_min', found_proj_min, error, comm, &
                                    r_value=dis_manifold%proj_min)
     if (allocated(error)) return
-    if (found) then
+    if (found_proj_min) then
       if ((dis_manifold%proj_min < 0.0_dp) .or. (dis_manifold%proj_min > 1.0_dp)) then
         call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: dis_proj_min < 0.0 or > 1.0', comm)
         return
-      endif
-    endif
-    call w90_readwrite_get_keyword(settings, 'dis_proj_max', found2, error, comm, &
+      end if
+    end if
+    call w90_readwrite_get_keyword(settings, 'dis_proj_max', found_proj_max, error, comm, &
                                    r_value=dis_manifold%proj_max)
     if (allocated(error)) return
-    if (found2) then
+    if (found_proj_max) then
       if ((dis_manifold%proj_max < 0.0_dp) .or. (dis_manifold%proj_max > 1.0_dp)) then
         call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: dis_proj_max < 0.0 or > 1.0', comm)
         return
-      endif
-    endif
-    if (dis_manifold%proj_max < dis_manifold%proj_min) then
-      call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: dis_proj_max < dis_proj_min', comm)
+      end if
+    end if
+    if (found_proj_min .and. found_proj_max) then
+      if (dis_manifold%proj_max < dis_manifold%proj_min) then
+        call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: dis_proj_max < dis_proj_min', comm)
+        return
+      end if
+    end if
+    call w90_readwrite_get_keyword(settings, 'dis_proj_auto', found_proj_auto, error, comm, &
+                                   l_value=dis_manifold%proj_auto)
+    if (allocated(error)) return
+    call w90_readwrite_get_keyword(settings, 'dis_proj_auto_num_classes', found_num_classes, error, comm, &
+                                   i_value=dis_manifold%proj_auto_num_classes)
+    if (allocated(error)) return
+    if (found_proj_min .or. found_proj_max) then
+      ! explicit thresholds take precedence over the defaulted dis_proj_auto,
+      ! but contradict an explicit dis_proj_auto = .true.
+      if (found_proj_auto .and. dis_manifold%proj_auto) then
+        call set_error_input(error, 'Error: dis_proj_auto = .true. is incompatible with '// &
+                             'explicit dis_proj_min/dis_proj_max', comm)
+        return
+      end if
+      dis_manifold%proj_auto = .false.
+    end if
+    if (found_num_classes .and. .not. dis_manifold%proj_auto) then
+      call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: '// &
+                           'dis_proj_auto_num_classes set but automatic thresholds are disabled', comm)
       return
-    endif
+    end if
+    if (dis_manifold%proj_auto) then
+      if (dis_manifold%proj_auto_num_classes < 3) then
+        call set_error_input(error, 'Error: dis_proj_auto_num_classes must be >= 3', comm)
+        return
+      end if
+      if (dis_manifold%proj_auto_num_classes > 8) then
+        ! Exhaustive threshold search enumerates C(nbins-1, classes-1) tuples
+        ! (nbins = 64), which explodes past classes = 8 (~5.5e8) -> classes = 9
+        ! (~3.9e9); the cap bounds the worst-case cost.
+        call set_error_input(error, 'Error: dis_proj_auto_num_classes must be <= 8; '// &
+                             'reduce it or set dis_proj_min/max', comm)
+        return
+      end if
+    end if
+    if (dis_manifold%frozen_proj) then
+      if (found_proj_min .and. .not. found_proj_max) then
+        call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: '// &
+                             'found dis_proj_min but not dis_proj_max', comm)
+        return
+      end if
+      if (found_proj_max .and. .not. found_proj_min) then
+        call set_error_input(error, 'Error: w90_readwrite_read_dis_manifold: '// &
+                             'found dis_proj_max but not dis_proj_min', comm)
+        return
+      end if
+      if (.not. dis_manifold%proj_auto .and. .not. found_proj_min) then
+        call set_error_input(error, 'Error: dis_froz_proj with dis_proj_auto = .false. '// &
+                             'requires explicit dis_proj_min/dis_proj_max', comm)
+        return
+      end if
+    end if
   end subroutine w90_readwrite_read_dis_manifold
 
   ! RO
@@ -901,21 +1025,21 @@ contains
     if (kmesh_input%search_shells < 0) then
       call set_error_input(error, 'Error: search_shells must be positive', comm)
       return
-    endif
+    end if
     call w90_readwrite_get_keyword(settings, 'search_supcell_size', found, error, comm, &
                                    i_value=kmesh_input%search_supcell_size)
     if (allocated(error)) return
     if (kmesh_input%search_supcell_size < 0) then
       call set_error_input(error, 'Error: search_supcell_size must be positive', comm)
       return
-    endif
+    end if
     call w90_readwrite_get_keyword(settings, 'higher_order_n', found, error, comm, &
                                    i_value=kmesh_input%higher_order_n)
     if (allocated(error)) return
     if (kmesh_input%higher_order_n < 0) then
       call set_error_input(error, 'Error: higher_order_n must be positive', comm)
       return
-    endif
+    end if
 
     n = kmesh_input%higher_order_n
     kmesh_input%max_shells_h = n*(4*n**2 + 15*n + 17)/6
@@ -927,7 +1051,12 @@ contains
     if (allocated(error)) return
     if (.not. kmesh_input%higher_order_nearest_shells) then
       kmesh_input%max_shells_aux = 6
-    endif
+    end if
+
+    ! override mechanism for cases where automatic determination of b-vector shells fails
+    call w90_readwrite_get_keyword(settings, 'kmesh_shell_from_file', found, error, comm, &
+                                   l_value=kmesh_input%kmesh_shell_from_file)
+    if (allocated(error)) return
 
     call w90_readwrite_get_keyword(settings, 'kmesh_tol', found, error, comm, &
                                    r_value=kmesh_input%tol)
@@ -935,7 +1064,7 @@ contains
     if (kmesh_input%tol < 0.0_dp) then
       call set_error_input(error, 'Error: kmesh_tol must be positive', comm)
       return
-    endif
+    end if
 
     call w90_readwrite_get_range_vector(settings, 'shell_list', found, kmesh_input%num_shells, &
                                         .true., error, comm)
@@ -944,26 +1073,26 @@ contains
       if (kmesh_input%num_shells < 0 .or. kmesh_input%num_shells > kmesh_input%max_shells_h) then
         call set_error_input(error, 'Error: number of shell in shell_list must be between zero and kmesh_input%max_shells_h', comm)
         return
-      endif
+      end if
       allocate (kmesh_input%shell_list(kmesh_input%num_shells), stat=ierr)
       if (ierr /= 0) then
-        call set_error_alloc(error, 'Error allocating shell_list in w90_wannier90_readwrite_read', comm)
+        call set_error_alloc(error, 'Error allocating shell_list in w90_readwrite_read_kmesh_data', comm)
         return
-      endif
+      end if
       call w90_readwrite_get_range_vector(settings, 'shell_list', found, kmesh_input%num_shells, &
                                           .false., error, comm, kmesh_input%shell_list)
       if (allocated(error)) return
       if (any(kmesh_input%shell_list < 1)) then
         call set_error_input(error, 'Error: shell_list must contain positive numbers', comm)
         return
-      endif
+      end if
     else
       ! this is the default allocation of the shell_list--used by kmesh_shell_automatic()
       allocate (kmesh_input%shell_list(kmesh_input%max_shells_h), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, 'Error allocating shell_list in w90_readwrite_read_kmesh_data', comm)
         return
-      endif
+      end if
     end if
 
     call w90_readwrite_get_keyword(settings, 'num_shells', found, error, comm, i_value=itmp)
@@ -972,7 +1101,7 @@ contains
       call set_error_input(error, &
                            'Error: Found obsolete keyword num_shells. Its value does not agree with shell_list', comm)
       return
-    endif
+    end if
 
     ! If .true., does not perform the check of B1 of
     ! Marzari, Vanderbild, PRB 56, 12847 (1997)
@@ -1012,14 +1141,14 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error allocating kpt_latt in w90_readwrite_read_kpoints', comm)
       return
-    endif
+    end if
 
     if (.not. pw90_effective_model) then
       allocate (kpt_cart(3, num_kpts), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, 'Error allocating kpt_cart in w90_readwrite_read_kpoints', comm)
         return
-      endif
+      end if
 
       call w90_readwrite_get_keyword_block(settings, 'kpoints', found, num_kpts, 3, bohr, error, &
                                            comm, r_value=kpt_cart)
@@ -1037,18 +1166,18 @@ contains
               kpt_cart(2, ik) = real(ib - 1, kind=dp)/mp_grid(2)
               kpt_cart(3, ik) = real(ic - 1, kind=dp)/mp_grid(3)
               ik = ik + 1
-            enddo
-          enddo
-        enddo
-      endif
+            end do
+          end do
+        end do
+      end if
       kpt_latt = kpt_cart
 
       deallocate (kpt_cart, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error deallocating kpt_cart in w90_readwrite_read_kpoints', comm)
         return
-      endif
-    endif
+      end if
+    end if
   end subroutine w90_readwrite_read_kpoints
 
   subroutine w90_readwrite_read_explicit_kpath_points(settings, kpt_latt, bohr, &
@@ -1077,15 +1206,15 @@ contains
 
     allocate (kpt_latt(3, num_kpts), stat=ierr)
     if (ierr /= 0) then
-      call set_error_alloc(error, 'Error allocating kpt_latt in w90_readwrite_read_explicit_kpath', comm)
+      call set_error_alloc(error, 'Error allocating kpt_latt in w90_readwrite_read_explicit_kpath_points', comm)
       return
-    endif
+    end if
 
     allocate (kpt_cart(3, num_kpts), stat=ierr)
     if (ierr /= 0) then
-      call set_error_alloc(error, 'Error allocating kpt_cart in w90_readwrite_read_explicit_kpath', comm)
+      call set_error_alloc(error, 'Error allocating kpt_cart in w90_readwrite_read_explicit_kpath_points', comm)
       return
-    endif
+    end if
 
     call w90_readwrite_get_keyword_block(settings, 'explicit_kpath', found, num_kpts, 3, bohr, error, &
                                          comm, r_value=kpt_cart)
@@ -1093,14 +1222,14 @@ contains
     if (.not. found) then
       call set_error_input(error, 'Error: Found explicit_kpath_labels but there is no explicit_kpath block', comm)
       return
-    endif
+    end if
     kpt_latt = kpt_cart
 
     deallocate (kpt_cart, stat=ierr)
     if (ierr /= 0) then
-      call set_error_dealloc(error, 'Error deallocating kpt_cart in w90_readwrite_read_explicit_kpath', comm)
+      call set_error_dealloc(error, 'Error deallocating kpt_cart in w90_readwrite_read_explicit_kpath_points', comm)
       return
-    endif
+    end if
   end subroutine w90_readwrite_read_explicit_kpath_points
 
   subroutine w90_readwrite_read_lattice(settings, real_lattice, bohr, error, comm)
@@ -1122,11 +1251,11 @@ contains
     if (.not. found) then
       call set_error_input(error, 'Error: Did not find the cell information in the input file', comm)
       return
-    endif
+    end if
   end subroutine w90_readwrite_read_lattice
 
   subroutine w90_readwrite_read_atoms(settings, atom_data, real_lattice, bohr, error, comm)
-    use w90_error, only: w90_error_type, set_error_input
+    use w90_error, only: w90_error_type, set_error_input, set_error_dealloc, set_error_alloc
     use w90_utility, only: utility_cart_to_frac
 
     implicit none
@@ -1141,7 +1270,7 @@ contains
 
     ! local variables
     character(len=maxlen), allocatable :: atoms_label_tmp(:)
-    integer :: i_temp, i_temp2, loop, nsymb
+    integer :: i_temp, i_temp2, loop, nsymb, ierr
     logical :: found, found2, found3, lunits
     real(kind=dp), allocatable :: atoms_pos_cart_tmp(:, :)
     real(kind=dp), allocatable :: atoms_pos_frac_tmp(:, :)
@@ -1160,34 +1289,47 @@ contains
 
       if (.not. (found .or. found2 .or. found3)) then
         return ! neither specified, not necessarily an error (only needed if projectors wanted)
-      endif
+      end if
 
       ! if supplied, need both entries: labels and positions
       if (.not. (found .and. (found2 .or. found3))) then
         call set_error_input(error, 'Error: Must specify both symbols and atoms_frac (or atoms_cart)', comm)
         return
-      endif
+      end if
 
       if (found) atom_data%num_atoms = nsymb ! shape of symbols is n, i_temp returns n
 
-      allocate (atoms_label_tmp(atom_data%num_atoms))
-      allocate (atoms_pos_cart_tmp(3, atom_data%num_atoms))
+      allocate (atoms_label_tmp(atom_data%num_atoms), stat=ierr)
+      if (ierr /= 0) then
+        call set_error_alloc(error, 'Error in allocating atoms_label_tmp in w90_readwrite_read_atoms', comm)
+        return
+      end if
+      allocate (atoms_pos_cart_tmp(3, atom_data%num_atoms), stat=ierr)
+      if (ierr /= 0) then
+        call set_error_alloc(error, 'Error in allocating atoms_pos_cart_tmp in w90_readwrite_read_atoms', comm)
+        return
+      end if
 
       ! get symbols list
       if (found) then
         call w90_readwrite_get_keyword_vector(settings, 'symbols', found, i_temp, error, comm, &
                                               c2_value=atoms_label_tmp)
         if (allocated(error)) return
-      endif
+      end if
 
       if (found2) then
         call w90_readwrite_get_keyword_vector(settings, 'atoms_cart', found, i_temp, error, comm, &
                                               r2_value=atoms_pos_cart_tmp)
         if (allocated(error)) return
-      endif
+      end if
 
       if (found3) then
-        allocate (atoms_pos_frac_tmp(3, atom_data%num_atoms))
+        allocate (atoms_pos_frac_tmp(3, atom_data%num_atoms), stat=ierr)
+        if (ierr /= 0) then
+          call set_error_alloc(error, 'Error in allocating atoms_pos_frac_tmp in w90_readwrite_read_atoms', comm)
+          return
+        end if
+
         call w90_readwrite_get_keyword_vector(settings, 'atoms_frac', found, i_temp, error, comm, &
                                               r2_value=atoms_pos_frac_tmp)
         if (allocated(error)) return
@@ -1195,18 +1337,31 @@ contains
         do loop = 1, atom_data%num_atoms
           call utility_cart_to_frac(atoms_pos_frac_tmp(:, loop), &
                                     atoms_pos_cart_tmp(:, loop), transpose(real_lattice))
-        enddo
-        deallocate (atoms_pos_frac_tmp)
-      endif
+        end do
+        deallocate (atoms_pos_frac_tmp, stat=ierr)
+        if (ierr /= 0) then
+          call set_error_dealloc(error, 'Error in deallocating atoms_pos_frac_tmp in w90_readwrite_read_atoms', comm)
+          return
+        end if
+
+      end if
 
       call w90_readwrite_set_atoms(atom_data, atoms_label_tmp, atoms_pos_cart_tmp, error, comm)
       if (allocated(error)) return
 
-      deallocate (atoms_label_tmp)
-      deallocate (atoms_pos_cart_tmp)
+      deallocate (atoms_label_tmp, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating atoms_label_tmp in w90_readwrite_read_atoms', comm)
+        return
+      end if
+      deallocate (atoms_pos_cart_tmp, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating atoms_pos_cart_tmp in w90_readwrite_read_atoms', comm)
+        return
+      end if
 
       return ! no futher action in library mode
-    endif
+    end if
 
     i_temp = 0
     i_temp2 = 0
@@ -1251,7 +1406,7 @@ contains
     ! (for _vector: just specify zero length)
     ! (for _block: small modification to skip checking/failure when rows=0 )
     !use w90_io, only: io_error
-    use w90_error, only: w90_error_type
+    use w90_error, only: w90_error_type, set_error_dealloc, set_error_alloc
 
     implicit none
 
@@ -1262,7 +1417,7 @@ contains
     type(w90_error_type), allocatable :: error
 
     logical :: found
-    integer :: lx
+    integer :: lx, ierr
     integer, allocatable :: lxa(:)
 
     ! keywords for wannier.x
@@ -1304,6 +1459,8 @@ contains
     call w90_readwrite_get_keyword(settings, 'dis_froz_proj', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'dis_proj_min', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'dis_proj_max', found, error, comm)
+    call w90_readwrite_get_keyword(settings, 'dis_proj_auto', found, error, comm)
+    call w90_readwrite_get_keyword(settings, 'dis_proj_auto_num_classes', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'dis_mix_ratio', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'dis_num_iter', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'dis_spheres_first_wann', found, error, comm)
@@ -1412,19 +1569,74 @@ contains
     call w90_readwrite_get_keyword_vector(settings, 'wannier_plot_supercell', found, 0, error, comm)
     call w90_readwrite_get_keyword_vector(settings, 'ws_search_size', found, 0, error, comm)
     call w90_readwrite_get_range_vector(settings, 'bands_plot_project', found, lx, .true., error, comm)
-    if (allocated(lxa)) deallocate (lxa); allocate (lxa(lx))
+    if (allocated(lxa)) then
+      deallocate (lxa, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+        return
+      end if
+    end if
+    allocate (lxa(lx), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     call w90_readwrite_get_range_vector(settings, 'bands_plot_project', found, lx, .false., error, comm, lxa)
     call w90_readwrite_get_range_vector(settings, 'wannier_plot_list', found, lx, .true., error, comm)
-    if (allocated(lxa)) deallocate (lxa); allocate (lxa(lx))
+    if (allocated(lxa)) then
+      deallocate (lxa, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+        return
+      end if
+    end if
+    allocate (lxa(lx), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     call w90_readwrite_get_range_vector(settings, 'wannier_plot_list', found, lx, .false., error, comm, lxa)
     call w90_readwrite_get_range_vector(settings, 'select_projections', found, lx, .true., error, comm)
-    if (allocated(lxa)) deallocate (lxa); allocate (lxa(lx))
+    if (allocated(lxa)) then
+      deallocate (lxa, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+        return
+      end if
+    end if
+    allocate (lxa(lx), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     call w90_readwrite_get_range_vector(settings, 'select_projections', found, lx, .false., error, comm, lxa)
     call w90_readwrite_get_range_vector(settings, 'shell_list', found, lx, .true., error, comm)
-    if (allocated(lxa)) deallocate (lxa); allocate (lxa(lx))
+    if (allocated(lxa)) then
+      deallocate (lxa, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+        return
+      end if
+    end if
+    allocate (lxa(lx), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     call w90_readwrite_get_range_vector(settings, 'shell_list', found, lx, .false., error, comm, lxa)
     call w90_readwrite_get_range_vector(settings, 'exclude_bands', found, lx, .true., error, comm)
-    if (allocated(lxa)) deallocate (lxa); allocate (lxa(lx))
+    if (allocated(lxa)) then
+      deallocate (lxa, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+        return
+      end if
+    end if
+    allocate (lxa(lx), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     call w90_readwrite_get_range_vector(settings, 'exclude_bands', found, lx, .false., error, comm, lxa)
 
     !call w90_readwrite_read_exclude_bands(settings, lxa, lx, error, comm)
@@ -1531,6 +1743,11 @@ contains
     call w90_readwrite_get_keyword(settings, 'spin_kmesh_spacing', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'spin_moment', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'spn_formatted', found, error, comm)
+    call w90_readwrite_get_keyword(settings, 'tetrahedron_avoid_degeneracy', found, error, comm)
+    call w90_readwrite_get_keyword(settings, 'tetrahedron_correction', found, error, comm)
+    call w90_readwrite_get_keyword(settings, 'tetrahedron_cutoff', found, error, comm)
+    call w90_readwrite_get_keyword(settings, 'tetrahedron_higher_correction', found, error, comm)
+    call w90_readwrite_get_keyword(settings, 'tetrahedron_method', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'transl_inv', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'transl_inv_full', found, error, comm)
     call w90_readwrite_get_keyword(settings, 'uhu_formatted', found, error, comm)
@@ -1551,17 +1768,55 @@ contains
     call w90_readwrite_get_keyword_vector(settings, 'kslice_corner', found, 0, error, comm)
     call w90_readwrite_get_keyword_vector(settings, 'spin_kmesh', found, 0, error, comm)
     call w90_readwrite_get_range_vector(settings, 'gyrotropic_band_list', found, lx, .true., error, comm)
-    if (allocated(lxa)) deallocate (lxa); allocate (lxa(lx))
+    if (allocated(lxa)) then
+      deallocate (lxa, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+        return
+      end if
+    end if
+    allocate (lxa(lx), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     call w90_readwrite_get_range_vector(settings, 'gyrotropic_band_list', found, lx, .false., error, comm, lxa)
     call w90_readwrite_get_range_vector(settings, 'kdotp_bands', found, lx, .true., error, comm)
-    if (allocated(lxa)) deallocate (lxa); allocate (lxa(lx))
+    if (allocated(lxa)) then
+      deallocate (lxa, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+        return
+      end if
+    end if
+    allocate (lxa(lx), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     call w90_readwrite_get_range_vector(settings, 'kdotp_bands', found, lx, .false., error, comm, lxa)
     call w90_readwrite_get_range_vector(settings, 'dos_project', found, lx, .true., error, comm)
-    if (allocated(lxa)) deallocate (lxa); allocate (lxa(lx))
+    if (allocated(lxa)) then
+      deallocate (lxa, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+        return
+      end if
+    end if
+    allocate (lxa(lx), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     call w90_readwrite_get_range_vector(settings, 'dos_project', found, lx, .false., error, comm, lxa)
-    deallocate (lxa)
+    deallocate (lxa, stat=ierr)
+    if (ierr /= 0) then
+      call set_error_dealloc(error, 'Error in deallocating lxa in w90_readwrite_clear_keywords', comm)
+      return
+    end if
     ! ends list of postw90 keywords
     if (allocated(error)) deallocate (error)
+
   end subroutine w90_readwrite_clear_keywords
 
   subroutine w90_readwrite_clean_infile(settings, stdout, seedname, error, comm)
@@ -1596,7 +1851,7 @@ contains
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error deallocating in_data in w90_readwrite_clean_infile', comm)
       return
-    endif
+    end if
     settings%num_lines = 0
   end subroutine w90_readwrite_clean_infile
 
@@ -1631,20 +1886,20 @@ contains
       if (ierr /= 0) then
         call set_error_alloc(error, 'Error allocating ndimwin in w90_wannier90_read_final_alloc()', comm)
         return
-      endif
+      end if
       if (allocated(dis_manifold%nfirstwin)) deallocate (dis_manifold%nfirstwin)
       allocate (dis_manifold%nfirstwin(num_kpts), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, 'Error allocating nfirstwin in w90_wannier90_read_final_alloc()', comm)
         return
-      endif
+      end if
       if (allocated(dis_manifold%lwindow)) deallocate (dis_manifold%lwindow)
       allocate (dis_manifold%lwindow(num_bands, num_kpts), stat=ierr)
       if (ierr /= 0) then
         call set_error_alloc(error, 'Error allocating lwindow in w90_wannier90_read_final_alloc()', comm)
         return
-      endif
-    endif
+      end if
+    end if
 
 !    if ( wannier_plot .and. (index(wannier_plot_format,'cub').ne.0) ) then
 !       cosa(1)=dot_product(real_lattice(1,:),real_lattice(2,:))
@@ -1658,16 +1913,16 @@ contains
     if (allocated(wannier_data%centres)) deallocate (wannier_data%centres)
     allocate (wannier_data%centres(3, num_wann), stat=ierr)
     if (ierr /= 0) then
-      call set_error_alloc(error, 'Error allocating wannier_centres in w90_wannier90_readwrite_read', comm)
+      call set_error_alloc(error, 'Error allocating wannier_centres in w90_readwrite_read_final_alloc', comm)
       return
-    endif
+    end if
     wannier_data%centres = 0.0_dp
     if (allocated(wannier_data%spreads)) deallocate (wannier_data%spreads)
     allocate (wannier_data%spreads(num_wann), stat=ierr)
     if (ierr /= 0) then
-      call set_error_alloc(error, 'Error in allocating wannier_spreads in w90_wannier90_readwrite_read', comm)
+      call set_error_alloc(error, 'Error in allocating wannier_spreads in w90_readwrite_read_final_alloc', comm)
       return
-    endif
+    end if
     wannier_data%spreads = 0.0_dp
   end subroutine w90_readwrite_read_final_alloc
 
@@ -1773,7 +2028,7 @@ contains
         if (w90_readwrite_get_smearing_index < 0) then
           call set_error_input(error, 'Wrong m-p smearing order in keyword '//trim(keyword), comm)
           return
-        endif
+        end if
       end if
     elseif (index(string, 'f-d') > 0) then
       w90_readwrite_get_smearing_index = -99
@@ -1857,17 +2112,16 @@ contains
     write (stdout, *) '            |         Phys. Rev. B 65 035109 (2001)             |'
     write (stdout, *) '            |                                                   |'
     write (stdout, *) '            |                                                   |'
-    write (stdout, *) '            | Copyright (c) 1996-2020                           |'
+    write (stdout, *) '            | Copyright (c) 1996-2026                           |'
     write (stdout, *) '            |        The Wannier90 Developer Group and          |'
     write (stdout, *) '            |        individual contributors                    |'
     write (stdout, *) '            |                                                   |'
-    write (stdout, *) '            |      Release: ', adjustl(w90_version), '   5th March    2020      |'
+    write (stdout, *) '            |      Release: ', adjustl(w90_version), '   27th July    2026      |'
     write (stdout, *) '            |                                                   |'
     write (stdout, *) '            | This program is free software; you can            |'
     write (stdout, *) '            | redistribute it and/or modify it under the terms  |'
-    write (stdout, *) '            | of the GNU General Public License as published by |'
-    write (stdout, *) '            | the Free Software Foundation; either version 2 of |'
-    write (stdout, *) '            | the License, or (at your option) any later version|'
+    write (stdout, *) '            | of the GNU Lesser General Public License, version |'
+    write (stdout, *) '            | 2.1 as published by the Free Software Foundation. |'
     write (stdout, *) '            |                                                   |'
     write (stdout, *) '            | This program is distributed in the hope that it   |'
     write (stdout, *) '            | will be useful, but WITHOUT ANY WARRANTY; without |'
@@ -1875,10 +2129,10 @@ contains
     write (stdout, *) '            | FITNESS FOR A PARTICULAR PURPOSE. See the GNU     |'
     write (stdout, *) '            | General Public License for more details.          |'
     write (stdout, *) '            |                                                   |'
-    write (stdout, *) '            | You should have received a copy of the GNU General|'
-    write (stdout, *) '            | Public License along with this program; if not,   |'
-    write (stdout, *) '            | write to the Free Software Foundation, Inc.,      |'
-    write (stdout, *) '            | 675 Mass Ave, Cambridge, MA 02139, USA.           |'
+    write (stdout, *) '            | You should have received a copy of the GNU Lesser |'
+    write (stdout, *) '            | General Public License along with this program;   |'
+    write (stdout, *) '            | if not, write to the Free Software Foundation,    |'
+    write (stdout, *) '            | Inc., 675 Mass Ave, Cambridge, MA 02139, USA.     |'
     write (stdout, *) '            |                                                   |'
     write (stdout, *) '            +---------------------------------------------------+'
     write (stdout, *) '            |    Execution started on ', cdate, ' at ', ctime, '    |'
@@ -1899,7 +2153,7 @@ contains
 #endif
     else
       write (stdout, '(/,1x,a,i3,a)') 'Running in parallel on ', mpi_size, ' CPUs'
-    endif
+    end if
   end subroutine w90_readwrite_write_header
 
 !================================================!
@@ -1932,106 +2186,106 @@ contains
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating ndimwin in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(dis_manifold%lwindow)) then
       deallocate (dis_manifold%lwindow, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating lwindow in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(eigval)) then
       deallocate (eigval, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating eigval in w90_readwrite_dealloc', comm)
         return
-      endif
-    endif
+      end if
+    end if
     if (allocated(kmesh_input%shell_list)) then
       deallocate (kmesh_input%shell_list, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating shell_list in w90_readwrite_dealloc', comm)
         return
-      endif
-    endif
+      end if
+    end if
     if (allocated(kpt_latt)) then
       deallocate (kpt_latt, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating kpt_latt in w90_readwrite_dealloc', comm)
         return
-      endif
-    endif
+      end if
+    end if
     if (allocated(kpoint_path%labels)) then
       deallocate (kpoint_path%labels, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating labels in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(kpoint_path%points)) then
       deallocate (kpoint_path%points, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating points in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(atom_data%label)) then
       deallocate (atom_data%label, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating atoms_label in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(atom_data%symbol)) then
       deallocate (atom_data%symbol, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating atoms_symbol in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(atom_data%pos_cart)) then
       deallocate (atom_data%pos_cart, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating atoms_pos_cart in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(atom_data%species_num)) then
       deallocate (atom_data%species_num, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating atoms_species_num in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(input_proj)) then
       deallocate (input_proj, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating input_proj in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(exclude_bands)) then
       deallocate (exclude_bands, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating exclude_bands in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(wannier_data%centres)) then
       deallocate (wannier_data%centres, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating wannier_centres in w90_readwrite_dealloc', comm)
         return
-      endif
+      end if
     end if
     if (allocated(wannier_data%spreads)) then
       deallocate (wannier_data%spreads, stat=ierr)
       if (ierr /= 0) then
         call set_error_dealloc(error, 'Error in deallocating wannier_spreads in w90_readwrite_dealloc', comm)
         return
-      endif
-    endif
+      end if
+    end if
   end subroutine w90_readwrite_dealloc
 
 !~  !================================================!
@@ -2154,7 +2408,7 @@ contains
     real(kind=dp), intent(inout) :: omega_invariant
     real(kind=dp), intent(in) :: real_lattice(3, 3)
 
-    character(len=*), intent(inout) :: checkpoint
+    character(len=20), intent(inout) :: checkpoint
     character(len=*), intent(in)  :: seedname
 
     logical, intent(in) :: ispostw90 ! Are we running postw90?
@@ -2179,7 +2433,7 @@ contains
   subroutine w90_readwrite_read_chkpt_header(exclude_bands, kmesh_info, kpt_latt, real_lattice, &
                                              mp_grid, num_bands, num_exclude_bands, num_kpts, &
                                              num_wann, checkpoint, have_disentangled, ispostw90, &
-                                             seedname, io_unit, stdout, error, comm)
+                                             seedname, chk_unit, stdout, error, comm)
     !================================================!
     !! Read checkpoint file
     !! IMPORTANT! If you change the chkpt format, adapt
@@ -2209,19 +2463,19 @@ contains
     integer, intent(in) :: stdout
     integer, intent(in) :: mp_grid(3)
     integer, intent(in) :: num_exclude_bands
-    integer, intent(out) :: io_unit
+    integer, intent(inout) :: chk_unit
 
     real(kind=dp), intent(in) :: real_lattice(3, 3)
 
     character(len=*), intent(in)  :: seedname
-    character(len=*), intent(inout) :: checkpoint
+    character(len=20), intent(inout) :: checkpoint
 
     logical, intent(in) :: ispostw90 ! Are we running postw90?
     logical, intent(out) :: have_disentangled
 
     ! local variables
     real(kind=dp) :: recip_lattice(3, 3), volume
-    integer :: chk_unit, nkp, i, j, ntmp
+    integer :: nkp, i, j, ntmp, stat
     character(len=33) :: header
     real(kind=dp) :: tmp_latt(3, 3), tmp_kpt_latt(3, num_kpts)
     integer :: tmp_excl_bands(1:num_exclude_bands), tmp_mp_grid(1:3)
@@ -2232,7 +2486,6 @@ contains
     if (on_root) write (stdout, '(1x,3a)') 'Reading restart information from file ', trim(seedname), '.chk :'
 
     open (newunit=chk_unit, file=trim(seedname)//'.chk', status='old', form='unformatted', err=121)
-    io_unit = chk_unit
 
     ! Read comment line
     read (chk_unit) header
@@ -2243,28 +2496,28 @@ contains
     if (ntmp .ne. num_bands) then
       call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in num_bands', comm)
       return
-    endif
+    end if
     read (chk_unit) ntmp                           ! Number of excluded bands
     if (ntmp .ne. num_exclude_bands) then
       call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in num_exclude_bands', comm)
       return
-    endif
+    end if
     read (chk_unit) (tmp_excl_bands(i), i=1, num_exclude_bands) ! Excluded bands
     do i = 1, num_exclude_bands
       if (tmp_excl_bands(i) .ne. exclude_bands(i)) then
         call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in exclude_bands', comm)
         return
-      endif
-    enddo
+      end if
+    end do
     read (chk_unit) ((tmp_latt(i, j), i=1, 3), j=1, 3)  ! Real lattice
     do j = 1, 3
       do i = 1, 3
         if (abs(tmp_latt(i, j) - real_lattice(i, j)) .gt. eps6) then
           call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in real_lattice', comm)
           return
-        endif
-      enddo
-    enddo
+        end if
+      end do
+    end do
     call utility_recip_lattice(real_lattice, recip_lattice, volume, error, comm)
     read (chk_unit) ((tmp_latt(i, j), i=1, 3), j=1, 3)  ! Reciprocal lattice
     do j = 1, 3
@@ -2272,40 +2525,40 @@ contains
         if (abs(tmp_latt(i, j) - recip_lattice(i, j)) .gt. eps6) then
           call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in recip_lattice', comm)
           return
-        endif
-      enddo
-    enddo
+        end if
+      end do
+    end do
     read (chk_unit) ntmp                ! K-points
     if (ntmp .ne. num_kpts) then
       call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in num_kpts', comm)
       return
-    endif
+    end if
     read (chk_unit) (tmp_mp_grid(i), i=1, 3)         ! M-P grid
     do i = 1, 3
       if (tmp_mp_grid(i) .ne. mp_grid(i)) then
         call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in mp_grid', comm)
         return
-      endif
-    enddo
+      end if
+    end do
     read (chk_unit) ((tmp_kpt_latt(i, nkp), i=1, 3), nkp=1, num_kpts)
     do nkp = 1, num_kpts
       do i = 1, 3
         if (abs(tmp_kpt_latt(i, nkp) - kpt_latt(i, nkp)) .gt. eps6) then
           call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in kpt_latt', comm)
           return
-        endif
-      enddo
-    enddo
+        end if
+      end do
+    end do
     read (chk_unit) ntmp                ! nntot
     if (ntmp .ne. kmesh_info%nntot) then
       call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in nntot', comm)
       return
-    endif
+    end if
     read (chk_unit) ntmp                ! num_wann
     if (ntmp .ne. num_wann) then
       call set_error_file(error, 'w90_readwrite_read_chk: Mismatch in num_wann', comm)
       return
-    endif
+    end if
     ! End of consistency checks
 
     read (chk_unit) checkpoint             ! checkpoint
@@ -2366,7 +2619,7 @@ contains
     logical, intent(in) :: have_disentangled
 
     ! local variables
-    integer :: nkp, i, j, k, l, ierr
+    integer :: nkp, i, j, k, l, ierr, stat
 
     if (have_disentangled) then
 
@@ -2376,20 +2629,20 @@ contains
       if (.not. allocated(dis_manifold%lwindow)) then
         allocate (dis_manifold%lwindow(num_bands, num_kpts), stat=ierr)
         if (ierr /= 0) then
-          call set_error_alloc(error, 'Error allocating lwindow in w90_readwrite_read_chkpt', comm)
+          call set_error_alloc(error, 'Error allocating lwindow in w90_readwrite_read_chkpt_matrices', comm)
           return
-        endif
-      endif
+        end if
+      end if
       read (chk_unit, err=122) ((dis_manifold%lwindow(i, nkp), i=1, num_bands), nkp=1, num_kpts)
 
       ! ndimwin
       if (.not. allocated(dis_manifold%ndimwin)) then
         allocate (dis_manifold%ndimwin(num_kpts), stat=ierr)
         if (ierr /= 0) then
-          call set_error_alloc(error, 'Error allocating ndimwin in w90_readwrite_read_chkpt', comm)
+          call set_error_alloc(error, 'Error allocating ndimwin in w90_readwrite_read_chkpt_matrices', comm)
           return
-        endif
-      endif
+        end if
+      end if
       read (chk_unit, err=123) (dis_manifold%ndimwin(nkp), nkp=1, num_kpts)
 
       ! U_matrix_opt
@@ -2398,13 +2651,14 @@ contains
     else
       ! if not read, u_matrix_opt must be explicitly zeroed
       u_matrix_opt(:, :, :) = 0
-    endif
+    end if
 
     ! U_matrix
     read (chk_unit, err=125) (((u_matrix(i, j, k), i=1, num_wann), j=1, num_wann), k=1, num_kpts)
 
     ! M_matrix
-    read (chk_unit, err=126) ((((m_matrix(i, j, k, l), i=1, num_wann), j=1, num_wann), k=1, kmesh_info%nntot), l=1, num_kpts)
+    read (chk_unit, err=126) &
+      ((((m_matrix(i, j, k, l), i=1, num_wann), j=1, num_wann), k=1, kmesh_info%nntot), l=1, num_kpts)
 
     ! wannier_centres
     read (chk_unit, err=127) ((wannier_data%centres(i, j), i=1, 3), j=1, num_wann)
@@ -2418,19 +2672,26 @@ contains
 
     return
 
-122 call set_error_file(error, 'Error reading lwindow from '//trim(seedname)//'.chk in w90_readwrite_read_chkpt', comm)
+122 call set_error_file(error, 'Error reading lwindow from '//trim(seedname)//'.chk in  &
+     & w90_readwrite_read_chkpt_matrices', comm)
     return
-123 call set_error_file(error, 'Error reading ndimwin from '//trim(seedname)//'.chk in w90_readwrite_read_chkpt', comm)
+123 call set_error_file(error, 'Error reading ndimwin from '//trim(seedname)//'.chk in &
+     & w90_readwrite_read_chkpt_matrices', comm)
     return
-124 call set_error_file(error, 'Error reading u_matrix_opt from '//trim(seedname)//'.chk in w90_readwrite_read_chkpt', comm)
+124 call set_error_file(error, 'Error reading u_matrix_opt from '//trim(seedname)//'.chk in &
+    & w90_readwrite_read_chkpt_matrices', comm)
     return
-125 call set_error_file(error, 'Error reading u_matrix from '//trim(seedname)//'.chk in w90_readwrite_read_chkpt', comm)
+125 call set_error_file(error, 'Error reading u_matrix from '//trim(seedname)//'.chk in &
+    & w90_readwrite_read_chkpt_matrices', comm)
     return
-126 call set_error_file(error, 'Error reading m_matrix from '//trim(seedname)//'.chk in w90_readwrite_read_chkpt', comm)
+126 call set_error_file(error, 'Error reading m_matrix from '//trim(seedname)//'.chk in &
+    & w90_readwrite_read_chkpt_matrices', comm)
     return
-127 call set_error_file(error, 'Error reading wannier_centres from '//trim(seedname)//'.chk in w90_readwrite_read_chkpt', comm)
+127 call set_error_file(error, 'Error reading wannier_centres from '//trim(seedname)//'.chk in &
+    & w90_readwrite_read_chkpt_matrices', comm)
     return
-128 call set_error_file(error, 'Error reading wannier_spreads from '//trim(seedname)//'.chk in w90_readwrite_read_chkpt', comm)
+128 call set_error_file(error, 'Error reading wannier_spreads from '//trim(seedname)//'.chk in &
+    & w90_readwrite_read_chkpt_matrices', comm)
     return
   end subroutine w90_readwrite_read_chkpt_matrices
 
@@ -2470,7 +2731,7 @@ contains
     complex(kind=dp), intent(inout) :: m_matrix(:, :, :, :) !only alloc/assigned on root
     real(kind=dp), intent(inout) :: omega_invariant
 
-    character(len=*), intent(inout) :: checkpoint
+    character(len=20), intent(inout) :: checkpoint
     logical, intent(inout) :: have_disentangled
 
     ! local variables
@@ -2498,8 +2759,8 @@ contains
       if (distk(ikg) == rank) then
         m_matrix_local(:num_wann, :num_wann, :, ikl) = m_matrix(:, :, :, ikg)
         ikl = ikl + 1
-      endif
-    enddo
+      end if
+    end do
 
     call comms_bcast(have_disentangled, 1, error, comm)
     if (allocated(error)) return
@@ -2512,16 +2773,16 @@ contains
           if (ierr /= 0) then
             call set_error_alloc(error, 'Error allocating lwindow in w90_readwrite_chkpt_dist', comm)
             return
-          endif
-        endif
+          end if
+        end if
 
         if (.not. allocated(dis_manifold%ndimwin)) then
           allocate (dis_manifold%ndimwin(num_kpts), stat=ierr)
           if (ierr /= 0) then
             call set_error_alloc(error, 'Error allocating ndimwin in w90_readwrite_chkpt_dist', comm)
             return
-          endif
-        endif
+          end if
+        end if
       end if
 
       call comms_bcast(dis_manifold%lwindow(1, 1), num_bands*num_kpts, error, comm)
@@ -2580,7 +2841,7 @@ contains
       tot_num_lines = tot_num_lines + 1
       if (.not. dummy(1:1) == '!' .and. .not. dummy(1:1) == '#') then
         if (len(trim(dummy)) > 0) settings%num_lines = settings%num_lines + 1
-      endif
+      end if
 
     end do
 
@@ -2595,7 +2856,7 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error allocating settings%in_data in w90_readwrite_in_file', comm)
       return
-    endif
+    end if
 
     line_counter = 0
     do loop = 1, tot_num_lines
@@ -2677,11 +2938,11 @@ contains
           else
             call set_error_fatal(error, 'Error: keyword sought, but no variable provided to assign to. (readwrite.F90)', comm)
             return
-          endif
+          end if
           found = .true.
           return
-        endif
-      enddo
+        end if
+      end do
     else if (allocated(settings%in_data)) then
       ! by default, scan the input file
 
@@ -2695,7 +2956,7 @@ contains
         if (found) then
           call set_error_input(error, 'Error: Found keyword '//trim(keyword)//' more than once in input file', comm)
           return
-        endif
+        end if
         found = .true.
         dummy = settings%in_data(loop) (kl + 1:)
         settings%in_data(loop) (1:maxlen) = ' '
@@ -2716,14 +2977,14 @@ contains
           else
             call set_error_input(error, 'Error: Problem reading logical keyword '//trim(keyword), comm)
             return
-          endif
-        endif
+          end if
+        end if
         if (present(i_value)) read (dummy, *, err=220, end=220) i_value
         if (present(r_value)) read (dummy, *, err=220, end=220) r_value
       end if
     else
       ! error condition
-    endif
+    end if
 
     return
 220 call set_error_input(error, 'Error: Problem reading keyword '//trim(keyword), comm)
@@ -2796,7 +3057,7 @@ contains
           end if
           found = .true.
         end if
-      enddo
+      end do
 
     else if (allocated(settings%in_data)) then
 
@@ -2806,7 +3067,7 @@ contains
         if (found) then
           call set_error_input(error, 'Error: Found keyword '//trim(keyword)//' more than once in input file', comm)
           return
-        endif
+        end if
         found = .true.
         dummy = settings%in_data(loop) (kl + 1:)
         settings%in_data(loop) (1:maxlen) = ' '
@@ -2824,11 +3085,11 @@ contains
           ! array and convert each element to logical
           call set_error_input(error, 'w90_readwrite_get_keyword_vector unimplemented for logicals', comm)
           return
-        endif
+        end if
         if (present(i_value)) read (dummy, *, err=230, end=230) (i_value(i), i=1, length)
         if (present(r_value)) read (dummy, *, err=230, end=230) (r_value(i), i=1, length)
       end if
-    endif
+    end if
 
     return
 
@@ -2882,10 +3143,10 @@ contains
             length = size(settings%entries(loop)%c2d, 1)
           else
             call set_error_input(error, 'lib array not i or r, r2d or c2d', comm)
-          endif
+          end if
           found = .true.
         end if
-      enddo
+      end do
 
     else if (allocated(settings%in_data)) then
 
@@ -2897,7 +3158,7 @@ contains
         if (found) then
           call set_error_input(error, 'Error: Found keyword '//trim(keyword)//' more than once in input file', comm)
           return
-        endif
+        end if
         found = .true.
         dummy = settings%in_data(loop) (kl + 1:)
         dummy = adjustl(dummy)
@@ -2912,7 +3173,7 @@ contains
         if (len_trim(dummy) == 0) then
           call set_error_input(error, 'Error: keyword '//trim(keyword)//' is blank', comm)
           return
-        endif
+        end if
         length = 1
         dummy = adjustl(dummy)
         do
@@ -2923,10 +3184,10 @@ contains
             length = length + 1
           else
             exit
-          endif
+          end if
         end do
       end if
-    endif ! in_data
+    end if ! in_data
   end subroutine w90_readwrite_get_vector_length
 
   !================================================!
@@ -2993,7 +3254,7 @@ contains
           end if
           found = .true.
         end if
-      enddo
+      end do
 
     else if (allocated(settings%in_data)) then
       do loop = 1, settings%num_lines
@@ -3005,7 +3266,7 @@ contains
         if (found_s) then
           call set_error_input(error, 'Error: Found '//trim(start_st)//' more than once in input file', comm)
           return
-        endif
+        end if
         found_s = .true.
       end do
 
@@ -3023,7 +3284,7 @@ contains
         if (found_e) then
           call set_error_input(error, 'Error: Found '//trim(end_st)//' more than once in input file', comm)
           return
-        endif
+        end if
         found_e = .true.
       end do
 
@@ -3051,13 +3312,13 @@ contains
       if ((blen .ne. rows) .and. (blen .ne. rows + 1) .and. (rows .gt. 0)) then
         call set_error_input(error, 'Error: Wrong number of lines in block '//trim(keyword), comm)
         return
-      endif
+      end if
 
       if ((blen .eq. rows + 1) .and. (rows .gt. 0) .and. &
           (index(trim(keyword), 'unit_cell_cart') .eq. 0)) then
         call set_error_input(error, 'Error: Wrong number of lines in block '//trim(keyword), comm)
         return
-      endif
+      end if
 
       found = .true.
 
@@ -3071,10 +3332,10 @@ contains
         else
           call set_error_input(error, 'Error: Units in block '//trim(keyword)//' not recognised', comm)
           return
-        endif
+        end if
         settings%in_data(line_s) (1:maxlen) = ' '
         line_s = line_s + 1
-      endif
+      end if
 
       !    r_value=1.0_dp
       counter = 0
@@ -3087,7 +3348,7 @@ contains
           ! array and convert each element to logical
           call set_error_input(error, 'w90_readwrite_get_keyword_block unimplemented for logicals', comm)
           return
-        endif
+        end if
         if (present(i_value)) read (dummy, *, err=240, end=240) (i_value(i, counter), i=1, columns)
         if (present(r_value)) read (dummy, *, err=240, end=240) (r_value(i, counter), i=1, columns)
       end do
@@ -3095,11 +3356,11 @@ contains
       if (lconvert) then
         if (present(r_value)) then
           r_value = r_value*bohr
-        endif
-      endif
+        end if
+      end if
 
       settings%in_data(line_s:line_e) (1:maxlen) = ' '
-    endif
+    end if
     return
 
 240 call set_error_input(error, 'Error: Problem reading block keyword '//trim(keyword), comm)
@@ -3165,7 +3426,7 @@ contains
       if (found_s) then
         call set_error_input(error, 'Error: Found '//trim(start_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_s = .true.
     end do
 
@@ -3183,7 +3444,7 @@ contains
       if (found_e) then
         call set_error_input(error, 'Error: Found '//trim(end_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_e = .true.
     end do
 
@@ -3205,7 +3466,7 @@ contains
       dummy = settings%in_data(line_s + 1)
       read (dummy, *, end=555) atsym, (atpos(i), i=1, 3)
       lunits = .false.
-    endif
+    end if
 
     if (rows <= 0) then !cope with empty blocks
       found = .false.
@@ -3281,7 +3542,7 @@ contains
       if (found_s) then
         call set_error_input(error, 'Error: Found '//trim(start_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_s = .true.
     end do
 
@@ -3294,7 +3555,7 @@ contains
       if (found_e) then
         call set_error_input(error, 'Error: Found '//trim(end_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_e = .true.
     end do
 
@@ -3318,10 +3579,10 @@ contains
       else
         call set_error_input(error, 'Error: Units in block atoms_cart not recognised in readwrite_get_atoms', comm)
         return
-      endif
+      end if
       settings%in_data(line_s) (1:maxlen) = ' '
       line_s = line_s + 1
-    endif
+    end if
 
     counter = 0
     do loop = line_s + 1, line_e - 1
@@ -3365,17 +3626,17 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error allocating atoms_species_num in readwrite_get_atoms', comm)
       return
-    endif
+    end if
     allocate (atom_data%label(atom_data%num_species), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error allocating atoms_label in readwrite_get_atoms', comm)
       return
-    endif
+    end if
     allocate (atom_data%symbol(atom_data%num_species), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error allocating atoms_symbol in readwrite_get_atoms', comm)
       return
-    endif
+    end if
     atom_data%species_num(:) = 0
 
     do loop = 1, atom_data%num_species
@@ -3392,7 +3653,7 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error allocating atoms_pos_cart in readwrite_get_atoms', comm)
       return
-    endif
+    end if
 
     do loop = 1, atom_data%num_species
       counter = 0
@@ -3458,19 +3719,19 @@ contains
 
     allocate (atom_data%species_num(atom_data%num_species), stat=ierr)
     if (ierr /= 0) then
-      call set_error_alloc(error, 'Error allocating atoms_species_num in w90_readwrite_lib_set_atoms', comm)
+      call set_error_alloc(error, 'Error allocating atoms_species_num in w90_readwrite_set_atoms', comm)
       return
-    endif
+    end if
     allocate (atom_data%label(atom_data%num_species), stat=ierr)
     if (ierr /= 0) then
-      call set_error_alloc(error, 'Error allocating atoms_label in w90_readwrite_lib_set_atoms', comm)
+      call set_error_alloc(error, 'Error allocating atoms_label in w90_readwrite__set_atoms', comm)
       return
-    endif
+    end if
     allocate (atom_data%symbol(atom_data%num_species), stat=ierr)
     if (ierr /= 0) then
-      call set_error_alloc(error, 'Error allocating atoms_symbol in w90_readwrite_lib_set_atoms', comm)
+      call set_error_alloc(error, 'Error allocating atoms_symbol in w90_readwrite_set_atoms', comm)
       return
-    endif
+    end if
 
     atom_data%species_num(:) = 0
 
@@ -3486,9 +3747,9 @@ contains
     max_sites = maxval(atom_data%species_num)
     allocate (atom_data%pos_cart(3, max_sites, atom_data%num_species), stat=ierr)
     if (ierr /= 0) then
-      call set_error_alloc(error, 'Error allocating atoms_pos_cart in w90_readwrite_lib_set_atoms', comm)
+      call set_error_alloc(error, 'Error allocating atoms_pos_cart in w90_readwrite_set_atoms', comm)
       return
-    endif
+    end if
 
     do loop = 1, atom_data%num_species
       counter = 0
@@ -3554,7 +3815,7 @@ contains
     if (lcount .and. present(i_value)) then
       call set_error_input(error, 'w90_readwrite_get_range_vector: incorrect call', comm)
       return
-    endif
+    end if
 
     kl = len_trim(keyword)
 
@@ -3571,13 +3832,13 @@ contains
               call w90_readwrite_get_keyword_vector(settings, keyword, found, length, error, comm, &
                                                     i_value=i_value)
               return
-            endif
+            end if
           else
             dummy = settings%entries(loop)%txtdata
             dummy = adjustl(dummy)
-          endif
-        endif
-      enddo
+          end if
+        end if
+      end do
     else ! usual input (.win) file read
       do loop = 1, settings%num_lines
         in = index(settings%in_data(loop), trim(keyword))
@@ -3586,7 +3847,7 @@ contains
           call set_error_input(error, 'Error: Found keyword '//trim(keyword) &
                                //' more than once in input file', comm)
           return
-        endif
+        end if
         found = .true.
         dummy = settings%in_data(loop) (kl + 1:)
         dummy = adjustl(dummy)
@@ -3596,7 +3857,7 @@ contains
           dummy = adjustl(dummy)
         end if
       end do
-    endif
+    end if
 
     if (.not. found) return
 
@@ -3604,14 +3865,14 @@ contains
     if (len_trim(dummy) == 0) then
       call set_error_input(error, 'Error: keyword '//trim(keyword)//' is blank', comm)
       return
-    endif
+    end if
     dummy = adjustl(dummy)
     do
       i_punc = scan(dummy, c_punc)
       if (i_punc == 0) then
         call set_error_input(error, 'Error parsing keyword '//trim(keyword), comm)
         return
-      endif
+      end if
       c_num1 = dummy(1:i_punc - 1)
       read (c_num1, *, err=101, end=101) num1
       dummy = adjustl(dummy(i_punc:))
@@ -3637,7 +3898,7 @@ contains
       if (scan(dummy, c_range) == 1) then
         call set_error_input(error, 'Error parsing keyword '//trim(keyword)//' incorrect range', comm)
         return
-      endif
+      end if
       if (index(dummy, ' ') == 1) exit
     end do
 
@@ -3648,7 +3909,7 @@ contains
           if (i_value(loop) == i_value(loop_r)) then
             call set_error_input(error, 'Error parsing keyword '//trim(keyword)//' duplicate values', comm)
             return
-          endif
+          end if
         end do
       end do
     end if
@@ -3690,7 +3951,7 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error allocating ccentres_frac in w90_readwrite_get_centre_constraints', comm)
       return
-    endif
+    end if
 
     do loop1 = 1, num_wann
       do loop2 = 1, 3
@@ -3707,14 +3968,14 @@ contains
         if (index1 > 0) then
           call set_error_input(error, "slwf_centres block hasn't ended yet", comm)
           return
-        endif
+        end if
         index1 = index(dummy, 'end')
         if (index1 > 0) then
           index1 = index(dummy, 'slwf_centres')
           if (index1 == 0) then
             call set_error_input(error, 'Wrong ending of block (need to end slwf_centres)', comm)
             return
-          endif
+          end if
           settings%in_data(loop1) (1:maxlen) = ' '
           exit
         end if
@@ -3765,7 +4026,7 @@ contains
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error deallocating ccentres_frac in w90_readwrite_get_centre_constraints', comm)
       return
-    endif
+    end if
   end subroutine w90_readwrite_get_centre_constraints
 
   !================================================!
@@ -3792,7 +4053,7 @@ contains
       if (column > 4) then
         call set_error_input(error, "Didn't expect anything else after Lagrange multiplier", comm)
         return
-      endif
+      end if
       if (column < 4) read (dummy(start:finish), '(f10.10)') ccentres_frac(wann, column)
     end if
     column = column + 1
@@ -3831,7 +4092,7 @@ contains
     real(kind=dp)     :: pos_frac(3)
     real(kind=dp)     :: pos_cart(3)
     character(len=20) :: keyword
-    integer           :: in, ins, ine, loop, line_e, line_s, counter
+    integer           :: in, ins, ine, loop, line_e, line_s, block_line_e, block_line_s, counter
     integer           :: sites, species, line, pos1, pos2, pos3, m_tmp, l_tmp, mstate
     integer           :: loop_l, loop_m, loop_sites, ierr, loop_s, spn_counter
     logical           :: found_e, found_s
@@ -3877,8 +4138,8 @@ contains
       if (ierr /= 0) then
         call set_error_alloc(error, 'Error allocating input_proj in w90_readwrite_get_projections', comm)
         return
-      endif
-    endif
+      end if
+    end if
 
     lconvert = .false.
     lrandom = .false.
@@ -3894,7 +4155,7 @@ contains
         if (found_s) then
           call set_error_input(error, 'Error: Found '//trim(start_st)//' more than once in input file', comm)
           return
-        endif
+        end if
         found_s = .true.
       end do
 
@@ -3908,7 +4169,7 @@ contains
           call set_error_input(error, &
                                'w90_readwrite_get_projections: Found '//trim(end_st)//' more than once in input file', comm)
           return
-        endif
+        end if
         found_e = .true.
       end do
 
@@ -3924,6 +4185,9 @@ contains
                              //' in input file', comm)
         return
       end if
+
+      block_line_s = line_s
+      block_line_e = line_e
 
       dummy = settings%in_data(line_s + 1)
       if (index(dummy, 'ang') .ne. 0) then
@@ -3947,24 +4211,28 @@ contains
             if (.not. lcount) settings%in_data(line_s) (1:maxlen) = ' '
             line_s = line_s + 1
             lconvert = .true.
-          endif
-        endif
-      endif
+          end if
+        end if
+      end if
+
+      ! skip the begin/end lines
+      line_s = line_s + 1
+      line_e = line_e - 1
 
     elseif (allocated(settings%entries)) then ! reading from setopt
       do loop = 1, settings%num_entries
         if (settings%entries(loop)%keyword == 'projections') then
           if (settings%entries(loop)%txtdata == 'bohr') lconvert = .true.
           if (settings%entries(loop)%txtdata == 'random') lrandom = .true.
-        endif
-      enddo
-      line_s = 0
+        end if
+      end do
+      line_s = 1
       line_e = settings%num_entries
-    endif ! reading from input file or entries
+    end if ! reading from input file or entries
 
     counter = 0
     if (.not. lrandom) then
-      do line = line_s + 1, line_e - 1
+      do line = line_s, line_e
         ang_states = 0
         !Assume the default values
         proj_z_tmp = proj_z_def
@@ -3978,14 +4246,14 @@ contains
           proj_d_tmp = .true.
         else
           spn_counter = 1
-        endif
+        end if
         ! Strip input line of all spaces
         if (allocated(settings%entries)) then
           if (settings%entries(line)%keyword /= 'projections') cycle
           dummy = utility_strip(settings%entries(line)%txtdata)
         else
           dummy = utility_strip(settings%in_data(line))
-        endif
+        end if
         if (len(trim(dummy)) == 0) cycle
         dummy = adjustl(dummy)
         pos1 = index(dummy, ':')
@@ -3994,7 +4262,7 @@ contains
           call set_error_input(error, &
                                'w90_wannier90_readwrite_read_projection: malformed projection definition: '//trim(dummy), comm)
           return
-        endif
+        end if
         sites = 0
         ctemp = dummy(:pos1 - 1)
         ! Read the atomic site
@@ -4015,7 +4283,7 @@ contains
             call set_error_input(error, 'w90_wannier90_readwrite_read_projection: ' &
                                  //'Atom centred projection requested but no atoms defined', comm)
             return
-          endif
+          end if
           do loop = 1, atom_data%num_species
             if (trim(ctemp) == atom_data%label(loop)) then
               species = loop
@@ -4025,7 +4293,7 @@ contains
             if (loop == atom_data%num_species) then
               call set_error_input(error, 'w90_wannier90_readwrite_read_projection: Atom site not recognised '//trim(ctemp), comm)
               return
-            endif
+            end if
           end do
         end if
 
@@ -4041,17 +4309,17 @@ contains
               call set_error_input(error, &
                                    'w90_readwrite_get_projections: no closing square bracket for spin quantisation dir', comm)
               return
-            endif
+            end if
             ctemp = ctemp(:pos2 - 1)
             call utility_string_to_coord(ctemp, proj_s_qaxis_tmp, error, comm)
             dummy = dummy(:pos1 - 1) ! remove [ ] section
-          endif
+          end if
         else
           if (pos1 > 0) then
             call set_error_input(error, 'w90_readwrite_get_projections: spin qdir is defined but spinors=.false.', comm)
             return
-          endif
-        endif
+          end if
+        end if
 
         ! scan for up or down staring from the end of the string.
         pos1 = index(dummy, '(', BACK=.true.)
@@ -4067,7 +4335,7 @@ contains
           pos2 = index(ctemp, '(3x2-y2)')
           if (pos2 > 0) found_f = .true.
           if (found_f) pos1 = 0
-        endif
+        end if
 
         if (spinors) then
           if (pos1 > 0) then
@@ -4077,7 +4345,7 @@ contains
             if (pos2 == 0) then
               call set_error_input(error, 'w90_readwrite_get_projections: no closing bracket for spin', comm)
               return
-            endif
+            end if
             ctemp = ctemp(:pos2 - 1)
             if (index(ctemp, 'u') > 0) proj_u_tmp = .true.
             if (index(ctemp, 'd') > 0) proj_d_tmp = .true.
@@ -4088,15 +4356,15 @@ contains
               return
             else
               spn_counter = 1
-            endif
+            end if
             dummy = dummy(:pos1 - 1) ! remove ( ) section
-          endif
+          end if
         else
           if (pos1 > 0) then
             call set_error_input(error, 'w90_readwrite_get_projections: spin is defined but spinors=.false.', comm)
             return
-          endif
-        endif
+          end if
+        end if
 
         !Now we know the sites for this line. Get the angular momentum states
         pos1 = index(dummy, ':')
@@ -4112,7 +4380,7 @@ contains
             ctemp3 = ctemp2
           else
             ctemp3 = ctemp2(:pos2 - 1)
-          endif
+          end if
           if (index(ctemp3, 'l=') == 1) then
             mstate = index(ctemp3, ',')
             if (mstate > 0) then
@@ -4123,7 +4391,7 @@ contains
             if (l_tmp < -5 .or. l_tmp > 3) then
               call set_error_input(error, 'w90_readwrite_get_projections: Incorrect l state requested', comm)
               return
-            endif
+            end if
             if (mstate == 0) then
               if (l_tmp >= 0) then
                 do loop_m = 1, 2*l_tmp + 1
@@ -4139,12 +4407,12 @@ contains
                 ang_states(1:5, l_tmp) = 1
               elseif (l_tmp == -5) then !sp3d2
                 ang_states(1:6, l_tmp) = 1
-              endif
+              end if
             else
               if (index(ctemp3, 'mr=') /= mstate + 1) then
                 call set_error_input(error, 'w90_readwrite_get_projections: Problem reading m state', comm)
                 return
-              endif
+              end if
               ctemp4 = ctemp3(mstate + 4:)
               do
                 pos3 = index(ctemp4, ',')
@@ -4152,13 +4420,13 @@ contains
                   ctemp5 = ctemp4
                 else
                   ctemp5 = ctemp4(:pos3 - 1)
-                endif
+                end if
                 read (ctemp5(1:), *, err=102, end=102) m_tmp
                 if (l_tmp >= 0) then
                   if ((m_tmp > 2*l_tmp + 1) .or. (m_tmp <= 0)) then
                     call set_error_input(error, 'w90_readwrite_get_projections: m is > l !', comm)
                     return
-                  endif
+                  end if
                 elseif (l_tmp == -1 .and. (m_tmp > 2 .or. m_tmp <= 0)) then
                   call set_error_input(error, 'w90_readwrite_get_projections: m has incorrect value (1)', comm)
                   return
@@ -4174,11 +4442,11 @@ contains
                 elseif (l_tmp == -5 .and. (m_tmp > 6 .or. m_tmp <= 0)) then
                   call set_error_input(error, 'w90_readwrite_get_projections: m has incorrect value (5)', comm)
                   return
-                endif
+                end if
                 ang_states(m_tmp, l_tmp) = 1
                 if (pos3 == 0) exit
                 ctemp4 = ctemp4(pos3 + 1:)
-              enddo
+              end do
             end if
           else
             do
@@ -4187,7 +4455,7 @@ contains
                 ctemp4 = ctemp3
               else
                 ctemp4 = ctemp3(:pos3 - 1)
-              endif
+              end if
               read (ctemp4(1:), *, err=106, end=106) m_string
               select case (trim(adjustl(m_string)))
               case ('s')
@@ -4284,11 +4552,11 @@ contains
               end select
               if (pos3 == 0) exit
               ctemp3 = ctemp3(pos3 + 1:)
-            enddo
-          endif
+            end do
+          end if
           if (pos2 == 0) exit
           ctemp2 = ctemp2(pos2 + 1:)
-        enddo
+        end do
         ! check for non-default values
         if (pos1 > 0) then
           dummy = dummy(pos1 + 1:)
@@ -4300,7 +4568,7 @@ contains
             if (pos2 > 0) ctemp = ctemp(:pos2 - 1)
             call utility_string_to_coord(ctemp, proj_z_tmp, error, comm)
             if (allocated(error)) return
-          endif
+          end if
           ! x axis
           pos1 = index(dummy, 'x=')
           if (pos1 > 0) then
@@ -4309,7 +4577,7 @@ contains
             if (pos2 > 0) ctemp = ctemp(:pos2 - 1)
             call utility_string_to_coord(ctemp, proj_x_tmp, error, comm)
             if (allocated(error)) return
-          endif
+          end if
           ! diffusivity of orbital
           pos1 = index(dummy, 'zona=')
           if (pos1 > 0) then
@@ -4317,7 +4585,7 @@ contains
             pos2 = index(ctemp, ':')
             if (pos2 > 0) ctemp = ctemp(:pos2 - 1)
             read (ctemp, *, err=104, end=104) proj_zona_tmp
-          endif
+          end if
           ! nodes for the radial part
           pos1 = index(dummy, 'r=')
           if (pos1 > 0) then
@@ -4325,7 +4593,7 @@ contains
             pos2 = index(ctemp, ':')
             if (pos2 > 0) ctemp = ctemp(:pos2 - 1)
             read (ctemp, *, err=105, end=105) proj_radial_tmp
-          endif
+          end if
         end if
         ! if (sites == -1) then
         !   if (counter + spn_counter*sum(ang_states) > num_proj) &
@@ -4356,11 +4624,11 @@ contains
                     else
                       if (loop_s == 1) input_proj(counter)%s = 1
                       if (loop_s == 2) input_proj(counter)%s = -1
-                    endif
+                    end if
                     input_proj(counter)%s_qaxis(:) = proj_s_qaxis_tmp
-                  endif
+                  end if
                 end do
-              endif
+              end if
             end do
           end do
         else
@@ -4387,9 +4655,9 @@ contains
                       else
                         if (loop_s == 1) input_proj(counter)%s = 1
                         if (loop_s == 2) input_proj(counter)%s = -1
-                      endif
+                      end if
                       input_proj(counter)%s_qaxis(:) = proj_s_qaxis_tmp
-                    endif
+                    end if
                   end do
                 end if
               end do
@@ -4404,7 +4672,7 @@ contains
         if (counter .lt. num_wann) then
           call set_error_input(error, 'w90_readwrite_get_projections: too few projection functions defined', comm)
           return
-        endif
+        end if
       end if
     end if ! .not. lrandom
 
@@ -4413,9 +4681,9 @@ contains
         num_proj = num_wann
       else
         num_proj = counter
-      endif
+      end if
       return
-    endif
+    end if
 
     if (lpartrandom .or. lrandom) then
       call random_seed()  ! comment out this line for reproducible random positions!
@@ -4439,11 +4707,13 @@ contains
           input_proj(loop)%s_qaxis(2) = 0.0_dp
           input_proj(loop)%s_qaxis(3) = 1.0_dp
         end if
-      enddo
-    endif
+      end do
+    end if
 
     ! I shouldn't get here, but just in case
-    if (.not. lcount .and. allocated(settings%in_data)) settings%in_data(line_s:line_e) (1:maxlen) = ' '
+    if (.not. lcount .and. allocated(settings%in_data)) then
+      settings%in_data(block_line_s:block_line_e) (1:maxlen) = ' '
+    end if
 
 !~     ! Check
 !~     do loop=1,num_wann
@@ -4481,7 +4751,7 @@ contains
           xnorm_new = sqrt(sum(input_proj(loop)%x(:)*input_proj(loop)%x(:)))
           input_proj(loop)%x(:) = input_proj(loop)%x(:)/xnorm_new   ! normalise
           goto 555
-        endif
+        end if
 
         ! If projection axes non-orthogonal enough, then
         ! user may have made a mistake and should check
@@ -4489,7 +4759,7 @@ contains
           write (stdout, *) ' Projection:', loop
           call set_error_input(error, ' Error in projections: z and x axes are not orthogonal', comm)
           return
-        endif
+        end if
 
         ! If projection axes are "reasonably orthogonal", project x-axis
         ! onto plane perpendicular to z-axis to make them more so
@@ -4505,11 +4775,11 @@ contains
           write (stdout, *) ' Projection:'
           call set_error_input(error, ' Error: z and x axes are still not orthogonal after projection', comm)
           return
-        endif
+        end if
 
-      endif
+      end if
 
-    enddo
+    end do
 
     return
 
@@ -4563,7 +4833,7 @@ contains
       if (found_s) then
         call set_error_input(error, 'Error: Found '//trim(start_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_s = .true.
     end do
 
@@ -4576,7 +4846,7 @@ contains
       if (found_e) then
         call set_error_input(error, 'Error: Found '//trim(end_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_e = .true.
     end do
 
@@ -4589,7 +4859,7 @@ contains
       if (line_e <= line_s) then
         call set_error_input(error, 'Error: '//trim(end_st)//' comes before '//trim(start_st)//' in input file', comm)
         return
-      endif
+      end if
     else
       return !just not found
     end if
@@ -4611,9 +4881,9 @@ contains
           ic = ichar(kpoint_path%labels(loop) (inner_loop:inner_loop))
           if ((ic .ge. ichar('a')) .and. (ic .le. ichar('z'))) &
             kpoint_path%labels(loop) (inner_loop:inner_loop) = char(ic + ichar('Z') - ichar('z'))
-        enddo
-      enddo
-    endif
+        end do
+      end do
+    end if
 
     settings%in_data(line_s:line_e) (1:maxlen) = ' '
 
@@ -4638,7 +4908,7 @@ contains
     type(w90_comm_type), intent(in) :: comm
     type(settings_type), intent(inout) :: settings
 
-    character(len=20) :: keyword
+    character(len=22) :: keyword
     integer           :: ic, in, ins, ine, loop, inner_loop, i, line_e, line_s, counter
     logical           :: found_e, found_s
     character(len=maxlen) :: dummy, end_st, start_st
@@ -4660,7 +4930,7 @@ contains
       if (found_s) then
         call set_error_input(error, 'Error: Found '//trim(start_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_s = .true.
     end do
 
@@ -4673,7 +4943,7 @@ contains
       if (found_e) then
         call set_error_input(error, 'Error: Found '//trim(end_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_e = .true.
     end do
 
@@ -4686,7 +4956,7 @@ contains
       if (line_e <= line_s) then
         call set_error_input(error, 'Error: '//trim(end_st)//' comes before '//trim(start_st)//' in input file', comm)
         return
-      endif
+      end if
     else
       return !just not found
     end if
@@ -4706,9 +4976,9 @@ contains
           ic = ichar(kpoint_path%labels(loop) (inner_loop:inner_loop))
           if ((ic .ge. ichar('a')) .and. (ic .le. ichar('z'))) &
             kpoint_path%labels(loop) (inner_loop:inner_loop) = char(ic + ichar('Z') - ichar('z'))
-        enddo
-      enddo
-    endif
+        end do
+      end do
+    end if
 
     settings%in_data(line_s:line_e) (1:maxlen) = ' '
 
@@ -4755,7 +5025,7 @@ contains
       if (found_s) then
         call set_error_input(error, 'Error: Found '//trim(start_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_s = .true.
     end do
 
@@ -4768,7 +5038,7 @@ contains
       if (found_e) then
         call set_error_input(error, 'Error: Found '//trim(end_st)//' more than once in input file', comm)
         return
-      endif
+      end if
       found_e = .true.
     end do
 
@@ -4811,5 +5081,85 @@ contains
     allocate (nentries(m)); nentries(1:n) = settings%entries(1:n); call move_alloc(nentries, settings%entries) !f2003, note that "new" space not initialised
     settings%num_entries_max = m
   end subroutine expand_settings
+
+  subroutine w90_readwrite_write_win(settings, seedname, error, comm)
+    ! print win file
+    use w90_error, only: w90_error_type, set_error_fatal
+
+    implicit none
+
+    ! arguments
+    character(len=*), intent(in) :: seedname
+    type(settings_type), intent(inout), target :: settings
+    type(w90_error_type), allocatable, intent(out) :: error
+    type(w90_comm_type), intent(in) :: comm
+
+    ! local variables
+    integer :: i, j, l, fu
+    type(settings_data), pointer :: entry_ptr
+
+    open (newunit=fu, file=trim(seedname)//".win_dump", err=101)
+
+    do l = 1, size(settings%entries, 1)
+
+      entry_ptr => settings%entries(l)
+
+      if (allocated(entry_ptr%txtdata)) then
+        write (fu, *) entry_ptr%keyword, " = ", entry_ptr%txtdata
+
+      else if (allocated(entry_ptr%idata)) then
+        write (fu, *) entry_ptr%keyword, " = ", entry_ptr%idata
+
+      else if (allocated(entry_ptr%ldata)) then
+        if (entry_ptr%keyword == "dump_inputs") cycle ! this is not valid .win input
+        write (fu, *) entry_ptr%keyword, " = ", entry_ptr%ldata
+
+      else if (allocated(entry_ptr%rdata)) then
+        write (fu, *) entry_ptr%keyword, " = ", entry_ptr%rdata
+
+      else if (allocated(entry_ptr%i1d)) then
+        if (entry_ptr%keyword == "distk") cycle ! this is not valid .win input
+        write (fu, *) entry_ptr%keyword, " = ", entry_ptr%i1d(:)
+      end if
+
+      nullify (entry_ptr)
+    end do
+
+    ! same again, to put the long lists (kpoints, etc?) last
+    ! 2d "block" data, integer or float
+    do l = 1, size(settings%entries, 1)
+
+      entry_ptr => settings%entries(l)
+
+      if (allocated(entry_ptr%i2d)) then
+        write (fu, *) "begin ", entry_ptr%keyword
+        do j = 1, size(entry_ptr%i2d, 2)
+          do i = 1, size(entry_ptr%i2d, 1)
+            write (fu, '(i4)', advance='no') entry_ptr%i2d(i, j)
+          end do
+          write (fu, *) '' ! EOL
+        end do
+        write (fu, *) "end ", entry_ptr%keyword
+
+      else if (allocated(entry_ptr%r2d)) then
+        write (fu, *) "begin ", entry_ptr%keyword
+        do j = 1, size(entry_ptr%r2d, 2)
+          do i = 1, size(entry_ptr%r2d, 1)
+            write (fu, '(f20.12)', advance='no') entry_ptr%r2d(i, j)
+          end do
+          write (fu, *) '' ! EOL
+        end do
+        write (fu, *) "end ", entry_ptr%keyword
+      end if
+
+      nullify (entry_ptr)
+    end do
+
+    close (fu)
+    return
+
+101 call set_error_fatal(error, 'Error: failed to open .win_dump output file', comm)
+    return
+  end subroutine w90_readwrite_write_win
 
 end module w90_readwrite

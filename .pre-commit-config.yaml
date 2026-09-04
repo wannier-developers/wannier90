@@ -1,6 +1,6 @@
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks
-  rev: v4.1.0
+  rev: v6.0.0
   hooks:
   - id: check-yaml
     exclude: (?x)^(
@@ -13,27 +13,20 @@ repos:
         docs/mkdocs.yml
       )$
   - id: trailing-whitespace
-    files: (?x)^(
-        Makefile|
-        config/make[.]inc[.\w]*|
-        tutorials/tutorial\d\d[-]?\w*/.+win|
-        src/.+
+    exclude: (?x)^(
+        LICENSE
+      | .cla/.*
       )$
   - id: end-of-file-fixer
-    files: (?x)^(
-        Makefile|
-        config/make[.]inc[.\w]*|
-        tutorials/tutorial\d\d[-]?\w*/.+win|
-        src/.+
+    exclude: (?x)^(
+        LICENSE
+      | .cla/.*
       )$
 - repo: https://github.com/fortran-lang/fprettify
-  rev: v0.3.3
+  rev: v0.3.7
   hooks:
   - id: fprettify
     args: ['--indent', '2']
-    exclude: (?x)^(
-        pwscf/.*
-      )$
     verbose: true
 - repo: https://github.com/DavidAnson/markdownlint-cli2
   rev: v0.12.1
@@ -42,4 +35,16 @@ repos:
     args: ['--fix']
     files: (?x)^(
         docs/.*
+      )$
+- repo: local
+  hooks:
+  - id: check-generated-parameter-tables
+    name: check parameter table CSVs match parameters.xml
+    entry: bash -c 'cd docs/docs/parameters && python3 generate-parameter-tables.py && git diff --exit-code -- "*.csv"'
+    language: system
+    pass_filenames: false
+    files: (?x)^(
+        docs/docs/parameters/parameters\.xml
+      | docs/docs/parameters/generate-parameter-tables\.py
+      | docs/docs/parameters/.*\.csv
       )$

@@ -1,18 +1,31 @@
 !-*- mode: F90 -*-!
 !------------------------------------------------------------!
-! This file is distributed as part of the Wannier90 code and !
-! under the terms of the GNU General Public License. See the !
-! file `LICENSE' in the root directory of the Wannier90      !
-! distribution, or http://www.gnu.org/copyleft/gpl.txt       !
+! Copyright (C) 2026 Wannier Developer Group                 !
 !                                                            !
-! The webpage of the Wannier90 code is www.wannier.org       !
+! This library is free software; you can redistribute it     !
+! and/or modify it under the terms of the GNU Lesser General !
+! Public License as published by the Free Software           !
+! Foundation; either version 2.1 of the License, or (at your !
+! option) any later version.                                 !
 !                                                            !
-! The Wannier90 code is hosted on GitHub:                    !
+! This library is distributed in the hope that it will be    !
+! useful,but WITHOUT ANY WARRANTY; without even the implied  !
+! warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR    !
+! PURPOSE.  See the GNU Lesser General Public License for    !
+! more details.                                              !
 !                                                            !
-! https://github.com/wannier-developers/wannier90            !
+! You should have received a copy of the GNU Lesser General  !
+! Public License along with this library; if not, see        !
+! <https://www.gnu.org/licenses/>.                           !
+!                                                            !
+! The webpage of the Wannier90 code is                       !
+! <https://www.wannier.org>.                                 !
+!                                                            !
+! The Wannier90 code is hosted on GitHub                     !
+! <https://github.com/wannier-developers/wannier90>          !
 !------------------------------------------------------------!
 !                                                            !
-! ws_distance:
+! ws_distance:                                               !
 ! Original implementation by Lorenzo Paulatto, with later    !
 ! modifications by Marco Gibertini, Dominik Gresch           !
 ! and Giovanni Pizzi                                         !
@@ -97,9 +110,10 @@ contains
     ! not be the best thing if you invoke it while the WFs are moving
     if (present(force_recompute)) then
       if (force_recompute) then
-        call clean_ws_translate(ws_distance)
-      endif
-    endif
+        call clean_ws_translate(ws_distance, error, comm)
+        if (allocated(error)) return
+      end if
+    end if
     if (ws_distance%done) return
     ws_distance%done = .true.
 
@@ -112,17 +126,17 @@ contains
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating irdist_ws in ws_translate_dist', comm)
       return
-    endif
+    end if
     allocate (ws_distance%crdist(3, ndegenx, num_wann, num_wann, nrpts), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating crdist_ws in ws_translate_dist', comm)
       return
-    endif
+    end if
     allocate (ws_distance%ndeg(num_wann, num_wann, nrpts), stat=ierr)
     if (ierr /= 0) then
       call set_error_alloc(error, 'Error in allocating wcenter_ndeg in ws_translate_dist', comm)
       return
-    endif
+    end if
 
     !translation_centre_frac = 0._dp
     ws_distance%ndeg = 0
@@ -155,10 +169,10 @@ contains
             tmp_frac = REAL(ws_distance%irdist(:, ideg, iw, jw, ir), kind=dp)
             CALL utility_frac_to_cart(tmp_frac, tmp, real_lattice)
             ws_distance%crdist(:, ideg, iw, jw, ir) = tmp
-          enddo
-        enddo
-      enddo
-    enddo
+          end do
+        end do
+      end do
+    end do
   end subroutine ws_translate_dist
 
   !================================================!
@@ -232,10 +246,10 @@ contains
             shifts(1, :) = i*mp_grid(1)
             shifts(2, :) = j*mp_grid(2)
             shifts(3, :) = k*mp_grid(3)
-          endif
-        enddo
-      enddo
-    enddo
+          end if
+        end do
+      end do
+    end do
 
     ! Now, second loop to find the list of R_out that differ from R_in
     ! by a large-supercell lattice vector and are equally distant from R0
@@ -252,7 +266,7 @@ contains
       R_out(:, 1) = R0
       ! I can safely return as 'shifts' is already set
       return
-    endif
+    end if
     !
     ! take R_bz to cryst(frac) coord for translating
     call utility_cart_to_frac(R_bz, R_in_f, inv_lattice)
@@ -279,11 +293,11 @@ contains
             shifts(1, ndeg) = shifts(1, ndeg) + i*mp_grid(1)
             shifts(2, ndeg) = shifts(2, ndeg) + j*mp_grid(2)
             shifts(3, ndeg) = shifts(3, ndeg) + k*mp_grid(3)
-          endif
+          end if
 
-        enddo
-      enddo
-    enddo
+        end do
+      end do
+    end do
     !================================================!
   end subroutine R_wz_sc
   !================================================!
@@ -323,7 +337,7 @@ contains
     if (ierr /= 0) then
       call set_error_file(error, 'Error: ws_write_vec: problem opening file '//trim(seedname)//'_ws_vec.dat', comm)
       return
-    endif
+    end if
 
     if (use_ws_distance) then
       header = '## written on '//cdate//' at '//ctime//' with use_ws_distance=.true.'
@@ -362,15 +376,43 @@ contains
   end subroutine ws_write_vec
 
   !================================================!
-  subroutine clean_ws_translate(ws_distance)
+  subroutine clean_ws_translate(ws_distance, error, comm)
     !================================================!
     use w90_types, only: ws_distance_type
+    use w90_comms, only: w90_comm_type
+    use w90_error, only: w90_error_type, set_error_dealloc
+
     implicit none
+
     type(ws_distance_type), intent(inout) :: ws_distance
+    type(w90_error_type), allocatable, intent(out) :: error
+    type(w90_comm_type), intent(in) :: comm
+
+    integer :: ierr
+
     ws_distance%done = .false.
-    if (allocated(ws_distance%irdist)) deallocate (ws_distance%irdist)
-    if (allocated(ws_distance%ndeg)) deallocate (ws_distance%ndeg)
-    if (allocated(ws_distance%crdist)) deallocate (ws_distance%crdist)
+    if (allocated(ws_distance%irdist)) then
+      deallocate (ws_distance%irdist, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating ws_distance%irdist in clean_ws_translate', comm)
+        return
+      end if
+    end if
+    if (allocated(ws_distance%ndeg)) then
+      deallocate (ws_distance%ndeg, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating ws_distance%ndeg in clean_ws_translate', comm)
+        return
+      end if
+    end if
+    if (allocated(ws_distance%crdist)) then
+      deallocate (ws_distance%crdist, stat=ierr)
+      if (ierr /= 0) then
+        call set_error_dealloc(error, 'Error in deallocating ws_distance%crdist in clean_ws_translate', comm)
+        return
+      end if
+    end if
+
     !================================================!
   end subroutine clean_ws_translate
 

@@ -54,7 +54,7 @@ strings: `T`, `true`, `.true.`.
 
 For further examples see Section
 [Master input file: `seedname.win`](sample_inputs.md#winfile)
-and the the `wannier90` Tutorial.
+and the `wannier90` Tutorial.
 
 ## Keyword List
 
@@ -65,7 +65,7 @@ and the the `wannier90` Tutorial.
 <!-- markdownlint-enable MD013 -->
 
 `seedname.win` file keywords defining the system. Argument types are
-represented by, I for a integer, R for a real number, P for a physical
+represented by, I for an integer, R for a real number, P for a physical
 value, L for a logical value and S for a text string.
 
 - `atoms_cart` and `atoms_frac` may not both be defined in the same input file.
@@ -77,9 +77,9 @@ value, L for a logical value and S for a text string.
 <!-- markdownlint-enable MD013 -->
 
 `seedname.win` file keywords defining job control. Argument types are
-represented by, I for a integer, R for a real number, P for a physical
+represented by, I for an integer, R for a real number, P for a physical
 value, L for a logical value and S for a text string.
-translate_home_cell only relevant if `write_xyz` is `.true.`
+translate_home_cell is only relevant if `write_xyz` is `.true.`
 
 ### Disentanglement Parameters
 
@@ -88,7 +88,7 @@ translate_home_cell only relevant if `write_xyz` is `.true.`
 <!-- markdownlint-enable MD013 -->
 
 `seedname.win` file keywords controlling the disentanglement. Argument
-types are represented by, I for a integer, R for a real number, P for a
+types are represented by, I for an integer, R for a real number, P for a
 physical value, L for a logical value and S for a text string.
 
 ### Wannierise Parameters
@@ -98,7 +98,7 @@ physical value, L for a logical value and S for a text string.
 <!-- markdownlint-enable MD013 -->
 
 `seedname.win` file keywords controlling the wannierisation. Argument
-types are represented by, I for a integer, R for a real number, P for a
+types are represented by, I for an integer, R for a real number, P for a
 physical value, L for a logical value and S for a text string.
 
 - `fixed_step` and `trial_step` may not both be defined in the same input
@@ -124,7 +124,7 @@ physical value, L for a logical value and S for a text string.
 <!-- markdownlint-enable MD013 -->
 
 `seedname.win` file keywords controlling the plotting. Argument types
-are represented by, I for a integer, R for a real number, P for a
+are represented by, I for an integer, R for a real number, P for a
 physical value, L for a logical value and S for a text string.
 
 - `wannier_plot_radius` only applies when `wannier_plot_format` is `cube`.
@@ -136,7 +136,7 @@ physical value, L for a logical value and S for a text string.
 <!-- markdownlint-enable MD013 -->
 
 `seedname.win` file keywords controlling transport. Argument types are
-represented by, I for a integer, R for a real number, P for a physical
+represented by, I for an integer, R for a real number, P for a physical
 value, L for a logical value and S for a text string.
 
 ## System
@@ -269,8 +269,8 @@ end kpoints
 There is no default.
 
 !!! note
-    There is an utility provided with `wannier90`, called
-    `kmesh.pl`, which helps to generate the explicit list of $k$ points
+    There is a utility provided with `wannier90`, called
+    `kmesh.pl`, which helps to generate the explicit list of $k$-points
     required by `wannier90`. See Sec. [`kmesh.pl`](../appendices/utilities.md#kmeshpl).
 
 ### `logical :: gamma_only`
@@ -372,14 +372,14 @@ also if the k-points do not describe a regular mesh.
 
 ### `real(kind=dp) :: kmesh_tol`
 
-Two kpoints belong to the same shell if the distance between them is
+Two k-points belong to the same shell if the distance between them is
 less than `kmesh_tol`. Units are Ang.
 
 The default value is 0.000001 Ang.
 
 ### `integer :: higher_order_n`
 
-Specifies the order of finite-difference(FD) formula. The default is 1.
+Specifies the order of finite-difference (FD) formula. The default is 1.
 Assuming the first-order FD uses #1, #3 shells for neighbors,
 then the n-th-order FD also includes 2, 3, ..., n times #1, #3 shells.
 A very high value of n may require larger `search_shells`.
@@ -459,7 +459,7 @@ No default.
 
 ### `integer :: exclude_bands(:)`
 
-A k-point independent list of states to excluded from the calculation of
+A k-point independent list of states to exclude from the calculation of
 the overlap matrices; for example to select only valence states, or
 ignore semi-core states. This keyword is passed to the first-principles
 code via the `seedname.nnkp` file. For example, to exclude bands 2, 6,
@@ -636,7 +636,9 @@ the case of inside the outer energy window.
 
 No unit.
 
-The default value is 0.95.
+There is no default value: either set both `dis_proj_min` and
+`dis_proj_max` explicitly (e.g. 0.01 and 0.95), or leave both unset to
+have them determined automatically (see `dis_proj_auto`).
 
 ### `real(kind=dp) :: dis_proj_max`
 
@@ -647,7 +649,42 @@ case of inside the inner energy window.
 
 No unit.
 
-The default value is 0.01.
+There is no default value: either set both `dis_proj_min` and
+`dis_proj_max` explicitly (e.g. 0.01 and 0.95), or leave both unset to
+have them determined automatically (see `dis_proj_auto`).
+
+### `logical :: dis_proj_auto`
+
+Determine the projectability thresholds `dis_proj_min` and `dis_proj_max`
+automatically at runtime, instead of setting them by hand. The pooled
+distribution of per-state projectabilities (over all bands and
+$\mathbf{k}$-points) is split into `dis_proj_auto_num_classes` classes by
+multi-level Otsu thresholding; `dis_proj_min` is set to the lowest
+threshold and `dis_proj_max` to the highest.
+
+Only has an effect when `dis_froz_proj = .true.`. If `dis_proj_min` and
+`dis_proj_max` are set explicitly, they take precedence and the automatic
+thresholding is disabled; explicitly setting `dis_proj_auto = .true.`
+together with explicit thresholds is an error.
+
+!!! note
+    As for projectability disentanglement in general (see `dis_froz_proj`),
+    this assumes the `amn` file uses orthonormal projectors, so that the
+    projectabilities $(A A^\dagger)_{nn}$ lie in $[0, 1]$. The pseudo-atomic
+    projection of `pw2wannier90` satisfies this by default
+    (`atom_proj_ortho = .true.`).
+
+The default value is `.true.`.
+
+### `integer :: dis_proj_auto_num_classes`
+
+The number of classes used by the multi-level Otsu thresholding when
+`dis_proj_auto = .true.`. A larger value widens the disentanglement window
+between `dis_proj_min` and `dis_proj_max`. Must be between 3 and 8. If it
+exceeds the number of populated histogram bins it is reduced to that
+number at runtime (with a printed note).
+
+The default value is 5.
 
 ### `integer :: dis_num_iter`
 
@@ -771,7 +808,7 @@ The default value is 1.0E-10
 
 Whether or not to use preconditioning to speed up the minimization of
 the spreads. This is based on the same idea as the classical
-Tetter-Payne-Allan preconditionning for DFT and dampens the
+Teter-Payne-Allan preconditioning for DFT and dampens the
 high-frequency oscillations of the gradient due to contributions from
 large real lattice vectors. It is useful when the optimization is slow,
 especially on fine grids. When `optimisation<3`, this uses a slower
@@ -1433,7 +1470,7 @@ The default value is `false`.
 
 ### `logical :: write_bvec`
 
-If `write_bvec = true`, then the the matrix elements of
+If `write_bvec = true`, then the matrix elements of
 bvector and their weights will be written to a file `seedname.bvec`.
 
 The default value is `false`.

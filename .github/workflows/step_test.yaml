@@ -19,37 +19,45 @@ jobs:
       ${{ matrix.mpi && format('🖧 {0}', matrix.mpi) || '' }}
       ${{ matrix.experimental && '[🧪 Experimental]' || '' }}
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
-    container: ${{ !matrix.os && 'ghcr.io/lecrisut/dev-env:main' || '' }}
+    container: ${{ !matrix.os && format('ghcr.io/lecrisut/dev-env:latest-{0}', matrix.toolchain) || '' }}
     continue-on-error: ${{ matrix.experimental || false }}
     strategy:
       fail-fast: false
       matrix:
         toolchain: [ gcc ]
-        mpi: [false, openmpi, mpich]
+        mpi: [false, openmpi]
+        experimental: [false]
         include:
           - toolchain: intel
             mpi: false
-            experimental: true
+            experimental: false
           - toolchain: intel
             mpi: intel
-            experimental: true
+            experimental: false
+# GCC+MPICH hangs forever (mpirun startup issue?)
+#          - toolchain: gcc
+#            mpi: mpich
+#            experimental: false
     steps:
       - name: Install missing packages
-        run: sudo dnf install -y bzip2 python-unversioned-command which
+        run: sudo dnf install -y bzip2 python-unversioned-command which diff
       - name: Load mpi module ${{ matrix.mpi || '' }}
         run: |
           # Get interactive profile to be able to load modules
           source /etc/profile
-          
+
           # Save the current environment since we only want the added difference
           printenv > orig_env
-          
+
           # Load the relevant mpi module
           module load mpi/${{ matrix.mpi }}-$(arch)
           printenv > module_env
-          
+
           diff orig_env module_env | sed -n 's/> //p' >> $GITHUB_ENV
-          
+
+          # GITHUB_ENV inappropriate for PATH var:
+          echo "$PATH" >> $GITHUB_PATH
+
           # Set MPI flag on
           echo "WITH_MPI=ON" >> $GITHUB_ENV
         if: matrix.mpi
