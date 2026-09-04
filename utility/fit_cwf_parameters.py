@@ -157,7 +157,7 @@ def fit_cwf_parameters(seedname):
     sigma_max_opt = sigma_max_fit
 
     msg = "# Optimized parameters: \n"
-    msg += f"cwf_mu_max       = {mu_max_opt} (mu_max_fit - 3*sigma_max_fit) \n"
+    msg += f"cwf_mu_max       = {mu_max_opt} \n"
     msg += f"cwf_mu_min       = {mu_min_opt}  \n"
     msg += f"cwf_sigma_max    = {sigma_max_opt}  \n"
     msg += f"cwf_sigma_min    = {sigma_min_opt} \n"
