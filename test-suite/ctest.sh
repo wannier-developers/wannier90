@@ -28,6 +28,8 @@ rlJournalStart
   rlPhaseEnd
 
   rlPhaseStartTest
+    # Each parallel test already starts two MPI ranks on the guest.
+    export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
     rlRun '"${runner[@]}" cmake -S "$src" -B "$tmp/build" -DWannier90_ROOT="$prefix" -DWANNIER90_TEST_KEEP_WORKDIR=OFF' 0 "CMake configure" &&
       rlRun '"${runner[@]}" cmake --build "$tmp/build"' 0 "CMake build" &&
       rlRun '"${runner[@]}" env TMPDIR="$tmp" PYTHONDONTWRITEBYTECODE=1 ctest --test-dir "$tmp/build" --output-on-failure --no-tests=error' 0 "Run CTest"
