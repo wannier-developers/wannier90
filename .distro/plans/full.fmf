@@ -1,4 +1,10 @@
 summary: Test the bundled ctests
+provision:
+  hardware:
+    cpu:
+      processors: ">= 4"
+    disk:
+      - size: ">= 80 GB"
 discover+:
   how: fmf
   path: test-suite
