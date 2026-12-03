@@ -5,6 +5,7 @@ require:
   - gcc-c++
   - gcc-fortran
   - pkgconf
+  - util-linux  # runuser
   - git
   # For test-suite
   - bzip2
@@ -13,6 +14,7 @@ require:
   # For testing FetchContent
   - flexiblas-devel
 framework: beakerlib
+duration: 30m
 path: /
 test: ./ctest.sh
 
