@@ -283,6 +283,15 @@ contains
 
       call w90_readwrite_read_gamma_only(settings, gamma_only, num_kpts, error, comm)
       if (allocated(error)) return
+      ! constraints on all the centres (slwf_num = num_wann) take the selective-localisation path, which the
+      ! Gamma-only minimiser (wann_main_gamma) does not have: keep the previous behaviour there
+      if (gamma_only .and. wann_control%constrain%selective_loc .and. &
+          wann_control%constrain%slwf_num == num_wann) then
+        write (stdout, *) ' No selective localisation with gamma_only. Ignoring constraints on centres'
+        wann_control%constrain%selective_loc = .false.
+        wann_control%constrain%constrain = .false.
+        if (allocated(wann_control%constrain%centres)) deallocate (wann_control%constrain%centres)
+      end if
 
       call w90_wannier90_readwrite_read_post_proc(settings, cp_pp, calc_only_A, &
                                                   w90_calculation%postproc_setup, error, comm)
