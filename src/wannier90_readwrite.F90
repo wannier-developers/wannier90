@@ -644,7 +644,7 @@ contains
 
     ! local variables
     integer :: ierr
-    logical :: found
+    logical :: found, slwf_num_given
 
     call w90_readwrite_get_keyword(settings, 'num_dump_cycles', found, error, comm, &
                                    i_value=wann_control%num_dump_cycles)
@@ -784,12 +784,16 @@ contains
       if (wann_control%constrain%slwf_num .lt. num_wann) &
         wann_control%constrain%selective_loc = .true.
     end if
+    slwf_num_given = found
 
     call w90_readwrite_get_keyword(settings, 'slwf_constrain', found, error, comm, &
                                    l_value=wann_control%constrain%constrain)
     if (allocated(error)) return
 
     if (found .and. wann_control%constrain%constrain) then
+      ! slwf_num = num_wann given together with slwf_constrain: constrain the centres of all the functions
+      if (slwf_num_given .and. wann_control%constrain%slwf_num == num_wann) &
+        wann_control%constrain%selective_loc = .true.
       if (wann_control%constrain%selective_loc) then
         allocate (wann_control%constrain%centres(num_wann, 3), stat=ierr)
         if (ierr /= 0) then
