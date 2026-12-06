@@ -3,7 +3,13 @@ num_wann 7
 spinors : false
 
 Begin projections
-Bi:fz3;fxz2;fyz2;fz(x2-y2);fxyz;fx(x2-3y2);fy(3x2-y2)
+Bi:fz3
+Bi:fxz2
+Bi:fyz2
+Bi:fz(x2-y2)
+Bi:fxyz
+Bi:fx(x2-3y2)
+Bi:fy(3x2-y2)
 End projections
 
 begin unit_cell_cart
