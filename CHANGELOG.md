@@ -1,5 +1,9 @@
 # CHANGELOG of Wannier90
 
+## Unreleased
+
+- The projection names `fz(x2-y2)` and `fxyz` give mr = 4 and mr = 5, as in the user guide and in pw2wannier90; they were swapped (test `testw90_proj_f_names`; `testw90_proj1` benchmark corrected)
+
 ## v4.0.4 (24 November 2026)
 
 ### Various improvements and bugfixes

@@ -4189,9 +4189,9 @@ contains
                 ang_states(2, 3) = 1
               case ('fyz2')
                 ang_states(3, 3) = 1
-              case ('fxyz')
-                ang_states(4, 3) = 1
               case ('fz(x2-y2)')
+                ang_states(4, 3) = 1
+              case ('fxyz')
                 ang_states(5, 3) = 1
               case ('fx(x2-3y2)')
                 ang_states(6, 3) = 1
