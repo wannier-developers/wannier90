@@ -973,7 +973,11 @@ remaining `num_wann - slwf_num` functions are left unoptimised. The
 initial guesses for the objective WFs are given by the first `slwf_num`
 orbitals in the `projections` block. If `slwf_num = num_wann` no
 selective minimisation is performed. In this case, `wannier90` will
-simply generate a set of `num_wann` MLWFs.
+simply generate a set of `num_wann` MLWFs. If `slwf_num = num_wann` is given explicitly
+together with `slwf_constrain = true`, the centres of all `num_wann`
+functions are constrained (the SLWF+C functional with every function
+objective; not with `gamma_only`). `slwf_constrain = true` alone, with the
+default `slwf_num`, still constrains nothing.
 
 The default is `num_wann`.
 

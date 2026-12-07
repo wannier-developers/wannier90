@@ -1,5 +1,9 @@
 # CHANGELOG of Wannier90
 
+## Unreleased
+
+- `slwf_num = num_wann` together with `slwf_constrain = true` constrains the centres of all the functions; it was ignored with the message "No selective localisation requested" (test `testw90_slwf_constrain_all`)
+
 ## v4.0.4 (24 November 2026)
 
 ### Various improvements and bugfixes

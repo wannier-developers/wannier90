@@ -283,6 +283,15 @@ contains
 
       call w90_readwrite_read_gamma_only(settings, gamma_only, num_kpts, error, comm)
       if (allocated(error)) return
+      ! constraints on all the centres (slwf_num = num_wann) take the selective-localisation path, which the
+      ! Gamma-only minimiser (wann_main_gamma) does not have: keep the previous behaviour there
+      if (gamma_only .and. wann_control%constrain%selective_loc .and. &
+          wann_control%constrain%slwf_num == num_wann) then
+        write (stdout, *) ' No selective localisation with gamma_only. Ignoring constraints on centres'
+        wann_control%constrain%selective_loc = .false.
+        wann_control%constrain%constrain = .false.
+        if (allocated(wann_control%constrain%centres)) deallocate (wann_control%constrain%centres)
+      end if
 
       call w90_wannier90_readwrite_read_post_proc(settings, cp_pp, calc_only_A, &
                                                   w90_calculation%postproc_setup, error, comm)
@@ -644,7 +653,7 @@ contains
 
     ! local variables
     integer :: ierr
-    logical :: found
+    logical :: found, slwf_num_given
 
     call w90_readwrite_get_keyword(settings, 'num_dump_cycles', found, error, comm, &
                                    i_value=wann_control%num_dump_cycles)
@@ -784,12 +793,16 @@ contains
       if (wann_control%constrain%slwf_num .lt. num_wann) &
         wann_control%constrain%selective_loc = .true.
     end if
+    slwf_num_given = found
 
     call w90_readwrite_get_keyword(settings, 'slwf_constrain', found, error, comm, &
                                    l_value=wann_control%constrain%constrain)
     if (allocated(error)) return
 
     if (found .and. wann_control%constrain%constrain) then
+      ! slwf_num = num_wann given together with slwf_constrain: constrain the centres of all the functions
+      if (slwf_num_given .and. wann_control%constrain%slwf_num == num_wann) &
+        wann_control%constrain%selective_loc = .true.
       if (wann_control%constrain%selective_loc) then
         allocate (wann_control%constrain%centres(num_wann, 3), stat=ierr)
         if (ierr /= 0) then

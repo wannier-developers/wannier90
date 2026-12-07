@@ -1,0 +1,7 @@
+# testw90_slwf_constrain_all
+
+description: SLWF+C with slwf_num = num_wann, every centre constrained (GaAs of testw90_example26)
+profile: wannier90_slwfc_wout
+runs:
+  - input: gaas.win
+    output: gaas.wout
