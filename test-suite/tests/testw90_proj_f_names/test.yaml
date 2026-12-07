@@ -1,0 +1,8 @@
+# testw90_proj_f_names
+
+description: Test that the seven named l = 3 projections give mr = 1..7 in the order of the user guide
+profile: wannier90_nnkp
+runs:
+  - input: wannier.win
+    args: [-pp]
+    output: wannier.nnkp

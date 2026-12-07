@@ -1,5 +1,9 @@
 # CHANGELOG of Wannier90
 
+## Unreleased
+
+- The projection names `fz(x2-y2)` and `fxyz` give mr = 4 and mr = 5, as in the user guide and in pw2wannier90; they were swapped (test `testw90_proj_f_names`; the `testw90_proj1` and `testw90_proj2` benchmarks corrected). The `.nnkp` parser of the test suite now also compares each projection's l, mr and r, so these benchmarks are checked. A `.amn` written under the old mapping no longer matches a new `.nnkp` for inputs that name only one of the two.
+
 ## v4.0.4 (24 November 2026)
 
 ### Various improvements and bugfixes
