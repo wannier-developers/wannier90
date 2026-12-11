@@ -1778,9 +1778,8 @@ contains
       ! then
       !   bka(nn) dot rguide ~= xx(nn)
       !
-      ! we take an arbitrary branch cut for first three xx(nn)
-      ! and determine rguide from these; then for each additional bka
-      ! vector, we first determine the most consistent branch cut,
+      ! we take an arbitrary branch cut for each bka vector we
+      ! first determine the most consistent branch cut
       ! and then update rguide
       !
       ! rguide is obtained by minimizing
@@ -1796,21 +1795,16 @@ contains
       svec = 0.0_dp
 
       do nn = 1, kmesh_info%nnh
-        if (nn .le. 3) then
-          ! obtain xx with arbitrary branch cut choice
-          xx(nn) = -aimag(log(csum(nn)))
-        else
-          ! obtain xx with branch cut choice guided by rguide
-          xx0 = 0.0_dp
-          do j = 1, 3
-            xx0 = xx0 + kmesh_info%bka(j, nn)*rguide(j, loop_wann)
-          end do
-          ! xx0 is expected value for xx
-          ! csumt = exp (ci * xx0)
-          csumt = exp(cmplx_i*xx0)
-          ! csumt has opposite of expected phase of csum(nn)
-          xx(nn) = xx0 - aimag(log(csum(nn)*csumt))
-        end if
+        ! obtain xx with branch cut choice guided by rguide
+        xx0 = 0.0_dp
+        do j = 1, 3
+          xx0 = xx0 + kmesh_info%bka(j, nn)*rguide(j, loop_wann)
+        end do
+        ! xx0 is expected value for xx
+        ! csumt = exp (ci * xx0)
+        csumt = exp(cmplx_i*xx0)
+        ! csumt has opposite of expected phase of csum(nn)
+        xx(nn) = xx0 - aimag(log(csum(nn)*csumt))
 
         ! update smat and svec
         do j = 1, 3
@@ -1820,24 +1814,21 @@ contains
           svec(j) = svec(j) + kmesh_info%bka(j, nn)*xx(nn)
         end do
 
-        if (nn .ge. 3) then
-          ! determine rguide
-          call utility_inv3(smat, sinv, det)
-          ! the inverse of smat is sinv/det
-          if (abs(det) .gt. eps6) then
-            ! to check that the first nn bka vectors are not linearly dependent
-            ! this is a change from original code
-            if (irguide .ne. 0) then
-              do j = 1, 3
-                rguide(j, loop_wann) = 0.0_dp
-                do i = 1, 3
-                  rguide(j, loop_wann) = rguide(j, loop_wann) + sinv(j, i)*svec(i)/det
-                end do
+        ! determine rguide
+        call utility_inv3(smat, sinv, det)
+        ! the inverse of smat is sinv/det
+        if (abs(det) .gt. eps6) then
+          ! to check that the first nn bka vectors are not linearly dependent
+          ! this is a change from original code
+          if (irguide .ne. 0) then
+            do j = 1, 3
+              rguide(j, loop_wann) = 0.0_dp
+              do i = 1, 3
+                rguide(j, loop_wann) = rguide(j, loop_wann) + sinv(j, i)*svec(i)/det
               end do
-            end if
+            end do
           end if
         end if
-
       end do !nnh
     end do !loop_wann
 
