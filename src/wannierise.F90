@@ -1530,7 +1530,7 @@ contains
       use w90_sitesym, only: sitesym_symmetrize_rotation
       use w90_wannier90_types, only: sitesym_type
       use w90_io, only: io_stopwatch_start, io_stopwatch_stop
-      use w90_comms, only: comms_allgather_kblocks, w90_comm_type
+      use w90_comms, only: comms_allgather_kblocks, comms_allgather_kneighbours, w90_comm_type
       use w90_utility, only: utility_zgemm
       use w90_types, only: kmesh_info_type, timer_list_type
 
@@ -1610,7 +1610,15 @@ contains
       end do
 
       ! each process communicates its result to other processes
-      call comms_allgather_kblocks(cdq_loc, cdq, global_k, error, comm)
+      if (lsitesymmetry) then
+        ! symmetrize_rotation below reads every k, so the whole zone is wanted
+        call comms_allgather_kblocks(cdq_loc, cdq, global_k, error, comm)
+      else
+        ! only this rank's k-points and their b-vector neighbours are read below, and
+        ! that is a volume which falls as ranks are added, unlike the whole zone
+        call comms_allgather_kneighbours(cdq_loc, cdq, global_k, kmesh_info%nnlist, &
+                                         error, comm)
+      end if
       if (allocated(error)) return
 
 !!$      do nkp = 1, num_kpts

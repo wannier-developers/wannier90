@@ -61,12 +61,15 @@ module w90_comms
   private
 
   integer, parameter :: code_mpi = 4 ! this is duplicated here to avoid circular dependency with error.F90
+  integer, parameter :: code_alloc = 2 ! likewise duplicated, see code_mpi above
 
   integer, parameter :: mpi_send_tag = 77 ! arbitrary
+  integer, parameter :: halo_tag = 7801 ! arbitrary, distinct from mpi_send_tag
   integer, parameter :: root_id = 0 ! not arbitrary
 
   public :: comms_allreduce  ! reduce data onto all nodes
   public :: comms_allgather_kblocks  ! assembles a k-indexed array from the local blocks
+  public :: comms_allgather_kneighbours  ! assembles only the blocks a rank will read
   public :: comms_array_split
   public :: comms_barrier    ! puts a barrier so that the code goes on only when all nodes reach the barrier
   public :: comms_bcast      ! send data from the root node
@@ -149,6 +152,10 @@ module w90_comms
   interface comms_allgather_kblocks
     module procedure comms_allgather_kblocks_cmplx_3
   end interface comms_allgather_kblocks
+
+  interface comms_allgather_kneighbours
+    module procedure comms_allgather_kneighbours_cmplx_3
+  end interface comms_allgather_kneighbours
 
   interface comms_gatherv
 !     module procedure comms_gatherv_int    ! to be done
@@ -356,6 +363,219 @@ contains
     call comms_no_sync_allgather_kblocks_cmplx_3(array_loc, array, global_k, error, comm)
 
   end subroutine comms_allgather_kblocks_cmplx_3
+
+  subroutine comms_allgather_kneighbours_cmplx_3(array_loc, array, global_k, nnlist, error, comm)
+    !! Fill the k-blocks this rank reads -- its own and its b-vector neighbours' -- and no others
+    !!
+    !! The caller reads array(:, :, k) at the k it owns and at nnlist(k, :), and nowhere else, so
+    !! assembling the whole Brillouin zone on every rank moves num_kpts blocks where nntot*nkrank
+    !! are wanted. That is what stops paying when ranks are added: the assembled array does not
+    !! shrink with the rank count while the work per rank does, so past a few k-points per rank
+    !! the exchange is all that is left. Here each rank receives only the blocks it will read, a
+    !! volume that falls as 1/nranks. Blocks it does not read are left as they were.
+    !!
+    !! The ownership map decides both sides without asking: it tells every rank which k-points the
+    !! others hold, nnlist is replicated, and so each works out what it owes to whom, what it will
+    !! receive. Sender and receiver walk the k-points in the same order, so the blocks line up
+    !! without a handshake to agree them.
+    implicit none
+
+    complex(kind=dp), intent(in) :: array_loc(:, :, :)  !! this rank's block, (:, :, local k)
+    complex(kind=dp), intent(inout) :: array(:, :, :)   !! (:, :, num_kpts); only read blocks are set
+    integer, intent(in) :: global_k(:)                  !! global index of each local k-point
+    integer, intent(in) :: nnlist(:, :)                 !! (num_kpts, nntot), the b-vector neighbours
+    type(w90_comm_type), intent(in) :: comm
+    type(w90_error_type), allocatable, intent(out) :: error
+
+    call comms_sync_error(comm, error, 0) ! sync error state across comm
+    if (allocated(error)) return
+
+    call comms_no_sync_allgather_kneighbours_cmplx_3(array_loc, array, global_k, nnlist, &
+                                                     error, comm)
+
+  end subroutine comms_allgather_kneighbours_cmplx_3
+
+  subroutine comms_no_sync_allgather_kneighbours_cmplx_3(array_loc, array, global_k, &
+                                                         nnlist, error, comm)
+    !! Fill the k-blocks this rank reads -- its own and its b-vector neighbours' -- and no others
+    implicit none
+
+    complex(kind=dp), intent(in) :: array_loc(:, :, :)
+    complex(kind=dp), intent(inout) :: array(:, :, :)
+    integer, intent(in) :: global_k(:)
+    integer, intent(in) :: nnlist(:, :)
+    type(w90_comm_type), intent(in) :: comm
+    type(w90_error_type), allocatable, intent(out) :: error
+
+    complex(kind=dp), allocatable :: sbuf(:, :, :), rbuf(:, :, :)
+    integer, allocatable :: kcount(:), kdispl(:), kmap(:), owner(:)
+    integer, allocatable :: scount(:), sdispl(:), rcount(:), rdispl(:)
+    integer, allocatable :: sendk(:), recvk(:)
+    logical, allocatable :: want(:), wantme(:)
+#ifdef W90_MPI08
+    type(mpi_request), allocatable :: reqs(:)
+#else
+    integer, allocatable :: reqs(:)
+#endif
+    integer :: nkpts, nntot, nw1, nw2, blk, nloc, np, me
+    integer :: ik, ikl, inn, ir, is, ierr, nsend, nrecv, slot
+    integer :: nreq
+    logical :: is_permutation, in_k_order
+
+    nkpts = size(array, 3)
+    nntot = size(nnlist, 2)
+    nw1 = size(array, 1)
+    nw2 = size(array, 2)
+    blk = nw1*nw2
+    nloc = size(global_k)
+    np = mpisize(comm)
+    me = mpirank(comm)
+
+    if (size(array_loc, 1) .ne. nw1 .or. size(array_loc, 2) .ne. nw2 &
+        .or. size(array_loc, 3) .ne. nloc .or. size(nnlist, 1) .ne. nkpts) then
+      call set_base_error(error, &
+                          'Error in comms_allgather_kneighbours_cmplx_3: shape mismatch', code_mpi)
+      return
+    end if
+
+    call comms_kblocks_map(global_k, nkpts, kcount, kdispl, kmap, is_permutation, in_k_order, &
+                           error, comm)
+    if (allocated(error)) return
+
+    if (.not. is_permutation) then
+      ! a k-point is unowned or owned twice, so ownership cannot be read off the map
+      call comms_no_sync_allgather_kblocks_cmplx_3(array_loc, array, global_k, error, comm)
+      return
+    end if
+
+    allocate (owner(nkpts), scount(0:np - 1), sdispl(0:np - 1), rcount(0:np - 1), &
+              rdispl(0:np - 1), want(nkpts), wantme(nkpts), sendk(max(nloc*np, 1)), stat=ierr)
+    if (ierr .ne. 0) then
+      call set_base_error(error, 'Error allocating map in comms_allgather_kneighbours', code_alloc)
+      return
+    end if
+    do ir = 0, np - 1
+      do is = kdispl(ir) + 1, kdispl(ir) + kcount(ir)
+        owner(kmap(is)) = ir
+      end do
+    end do
+
+    ! one pass over the ranks: what each would receive, and which of this rank's blocks it wants.
+    ! Taking the ranks in order puts this rank's sends in the order the displacements expect.
+    scount = 0
+    wantme = .false.
+    slot = 0
+    do ir = 0, np - 1
+      want = .false.
+      do is = kdispl(ir) + 1, kdispl(ir) + kcount(ir)
+        do inn = 1, nntot
+          ik = nnlist(kmap(is), inn)
+          if (ik < 1 .or. ik > nkpts) cycle
+          if (owner(ik) == ir) cycle
+          want(ik) = .true.
+        end do
+      end do
+      if (ir == me) then
+        wantme = want
+      else
+        do ik = 1, nkpts
+          if (want(ik) .and. owner(ik) == me) then
+            scount(ir) = scount(ir) + 1
+            slot = slot + 1
+            sendk(slot) = ik
+          end if
+        end do
+      end if
+    end do
+
+    ! this rank's own blocks need no exchange
+    do ikl = 1, nloc
+      array(:, :, global_k(ikl)) = array_loc(:, :, ikl)
+    end do
+
+    rcount = 0
+    do ik = 1, nkpts
+      if (wantme(ik)) rcount(owner(ik)) = rcount(owner(ik)) + 1
+    end do
+    rdispl(0) = 0
+    sdispl(0) = 0
+    do ir = 1, np - 1
+      rdispl(ir) = rdispl(ir - 1) + rcount(ir - 1)
+      sdispl(ir) = sdispl(ir - 1) + scount(ir - 1)
+    end do
+    nrecv = sum(rcount)
+    nsend = sum(scount)
+    allocate (recvk(max(nrecv, 1)), stat=ierr)
+    if (ierr .ne. 0) then
+      call set_base_error(error, 'Error allocating recvk in comms_allgather_kneighbours', &
+                          code_alloc)
+      return
+    end if
+    rcount = 0
+    do ik = 1, nkpts
+      if (.not. wantme(ik)) cycle
+      ir = owner(ik)
+      rcount(ir) = rcount(ir) + 1
+      recvk(rdispl(ir) + rcount(ir)) = ik
+    end do
+
+    allocate (sbuf(nw1, nw2, max(nsend, 1)), rbuf(nw1, nw2, max(nrecv, 1)), stat=ierr)
+    if (ierr .ne. 0) then
+      call set_base_error(error, 'Error allocating buffers in comms_allgather_kneighbours', &
+                          code_alloc)
+      return
+    end if
+    do is = 1, nsend
+      sbuf(:, :, is) = array(:, :, sendk(is))
+    end do
+
+    ! Point to point, and only to the ranks there is traffic with. An alltoallv would say the
+    ! same thing, but it is a collective: it makes every rank wait on every other and walks all
+    ! of them even where the counts are zero. Measured on this exchange that cost more than the
+    ! gather it replaces, while a rank here has a handful of partners however many ranks there
+    ! are -- the neighbours of its k-points, not the zone.
+#ifdef W90_MPI
+    allocate (reqs(2*np), stat=ierr)
+    if (ierr .ne. 0) then
+      call set_base_error(error, 'Error allocating reqs in comms_allgather_kneighbours', code_alloc)
+      return
+    end if
+    nreq = 0
+    do ir = 0, np - 1
+      if (rcount(ir) == 0) cycle
+      nreq = nreq + 1
+      call mpi_irecv(rbuf(1, 1, rdispl(ir) + 1), rcount(ir)*blk, MPI_DOUBLE_COMPLEX, ir, &
+                     halo_tag, comm%comm, reqs(nreq), ierr)
+      if (ierr .ne. MPI_SUCCESS) then
+        call set_base_error(error, 'Error in comms_allgather_kneighbours: mpi_irecv', code_mpi)
+        return
+      end if
+    end do
+    do ir = 0, np - 1
+      if (scount(ir) == 0) cycle
+      nreq = nreq + 1
+      call mpi_isend(sbuf(1, 1, sdispl(ir) + 1), scount(ir)*blk, MPI_DOUBLE_COMPLEX, ir, &
+                     halo_tag, comm%comm, reqs(nreq), ierr)
+      if (ierr .ne. MPI_SUCCESS) then
+        call set_base_error(error, 'Error in comms_allgather_kneighbours: mpi_isend', code_mpi)
+        return
+      end if
+    end do
+    if (nreq > 0) then
+      call mpi_waitall(nreq, reqs(1:nreq), MPI_STATUSES_IGNORE, ierr)
+      if (ierr .ne. MPI_SUCCESS) then
+        call set_base_error(error, 'Error in comms_allgather_kneighbours: mpi_waitall', code_mpi)
+        return
+      end if
+    end if
+    deallocate (reqs)
+#endif
+
+    do is = 1, nrecv
+      array(:, :, recvk(is)) = rbuf(:, :, is)
+    end do
+
+  end subroutine comms_no_sync_allgather_kneighbours_cmplx_3
 
   subroutine comms_no_sync_allgather_kblocks_cmplx_3(array_loc, array, global_k, error, comm)
     !! Assemble an array indexed by k-point on every rank from the per-rank blocks
