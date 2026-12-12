@@ -4,6 +4,18 @@ set -euo pipefail
 : "${MPI_VARIANT:?Set MPI_VARIANT to serial, openmpi or mpich}"
 tmp=$(mktemp -d /var/tmp/wannier90.XXXXXX)
 trap 'rm -r -- "$tmp"' EXIT
+
+# Testing Farm needs root to stage /var/ARTIFACTS, but MPI must run unprivileged.
+if (( EUID == 0 )); then
+    if ! runuser -u nobody -- test -r "$PWD/CMakeLists.txt"; then
+        cp -R --reflink=auto . "$tmp/suite"
+        cd "$tmp/suite"
+    fi
+    chown nobody "$tmp"
+    runuser -u nobody -- env HOME="$tmp" ./ctest.sh
+    exit
+fi
+
 export TMPDIR="$tmp" PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 

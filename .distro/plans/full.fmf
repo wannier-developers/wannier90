@@ -1,6 +1,5 @@
 summary: Test the installed Wannier90 packages
 provision:
-  user: fedora
   hardware:
     cpu:
       processors: ">= 4"
@@ -11,6 +10,7 @@ adjust+:
     because: Run local tests in a VM with a non-root user and the requested resources.
     provision+:
       how: virtual
+      user: fedora
 discover+:
   how: fmf
   path: test-suite
