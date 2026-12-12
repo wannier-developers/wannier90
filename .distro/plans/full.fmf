@@ -1,10 +1,16 @@
-summary: Test the bundled ctests
+summary: Test the installed Wannier90 packages
 provision:
+  user: fedora
   hardware:
     cpu:
       processors: ">= 4"
     disk:
       - size: ">= 80 GB"
+adjust+:
+  - when: initiator is not defined
+    because: Run local tests in a VM with a non-root user and the requested resources.
+    provision+:
+      how: virtual
 discover+:
   how: fmf
   path: test-suite

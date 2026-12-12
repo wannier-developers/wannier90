@@ -1,5 +1,9 @@
 # CHANGELOG of Wannier90
 
+## Unreleased
+
+- Test the installed Fedora packages as a regular user, verify CMake selects the expected MPI variant, and discard passing regression work directories in Testing Farm. [[#774]](https://github.com/wannier-developers/wannier90/pull/774)
+
 ## v4.0.4 (24 November 2026)
 
 ### Various improvements and bugfixes
