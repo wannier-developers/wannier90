@@ -12,14 +12,6 @@ project(Wannier90_test
 enable_testing()
 
 #[=============================================================================[
-#                                   Options                                   #
-]=============================================================================]
-
-#[=============================================================================[
-#                            Project configuration                            #
-]=============================================================================]
-
-#[=============================================================================[
 #                              External packages                              #
 ]=============================================================================]
 
@@ -32,6 +24,13 @@ find_package(Python 3.10 REQUIRED COMPONENTS Interpreter)
 if (NOT TARGET Wannier90::exe)
 	find_package(Wannier90 REQUIRED)
 endif ()
+
+#[=============================================================================[
+#                                   Options                                   #
+]=============================================================================]
+
+option(WANNIER90_WITH_C "Test the C interface" OFF)
+option(WANNIER90_MPI "Test the MPI interface" ${Wannier90_MPI})
 
 # The regression suite is driven by pytest and reads YAML. Rather than failing the whole
 # configure for someone who only wants the binaries, warn and skip registering the tests.
