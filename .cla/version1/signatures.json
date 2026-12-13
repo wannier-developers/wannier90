@@ -175,6 +175,22 @@
       "created_at": "2026-11-08T21:41:19Z",
       "repoId": 61329351,
       "pullRequestNo": 758
+    },
+    {
+      "name": "adolfo-avella",
+      "id": 10552877,
+      "comment_id": 7489356843,
+      "created_at": "2026-12-07T16:51:44Z",
+      "repoId": 61329351,
+      "pullRequestNo": 780
+    },
+    {
+      "name": "adolfo-avella",
+      "id": 10552877,
+      "comment_id": 7489406909,
+      "created_at": "2026-12-07T16:53:32Z",
+      "repoId": 61329351,
+      "pullRequestNo": 780
     }
   ]
 }
