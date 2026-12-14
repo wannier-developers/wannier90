@@ -1,28 +1,36 @@
+summary: Test the installed Wannier90 package
 tag: [ cmake ]
 require:
   - cmake
-  - rsync
   - gcc
   - gcc-c++
   - gcc-fortran
   - pkgconf
   - git
+  - util-linux
   # For test-suite
   - bzip2
   - python3-pytest
   - python3-pyyaml
   # For testing FetchContent
   - flexiblas-devel
-framework: beakerlib
+framework: shell
+duration: 30m
 path: /
 test: ./ctest.sh
 
 /serial:
+  require+:
+    - wannier90-devel
   environment:
     MPI_VARIANT: serial
 /OpenMPI:
+  require+:
+    - wannier90-openmpi-devel
   environment:
     MPI_VARIANT: openmpi
 /MPICH:
+  require+:
+    - wannier90-mpich-devel
   environment:
     MPI_VARIANT: mpich

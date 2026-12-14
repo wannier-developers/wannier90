@@ -1,26 +1,42 @@
-#!/bin/bash
-# vim: dict+=/usr/share/beakerlib/dictionary.vim cpt=.,w,b,u,t,i,k
-# shellcheck disable=all
-source /usr/share/beakerlib/beakerlib.sh || exit 1
+#!/bin/bash -l
+set -euo pipefail
 
-rlJournalStart
-  rlPhaseStartSetup
-    rlRun "tmp=\$(mktemp -d)" 0 "Create tmp directory"
-	  rlRun "rsync -rL ./ $tmp" 0 "Copy test-suite project"
-    rlRun "pushd $tmp"
-    rlRun "set -o pipefail"
-    [[ -z "${MPI_VARIANT}" ]] && rlDie "MPI_VARIANT was not provided"
-  rlPhaseEnd
+: "${MPI_VARIANT:?Set MPI_VARIANT to serial, openmpi or mpich}"
+tmp=$(mktemp -d /var/tmp/wannier90.XXXXXX)
+trap 'rm -r -- "$tmp"' EXIT
 
-  rlPhaseStartTest
-    [[ "${MPI_VARIANT}" != "serial" ]] && rlRun "module load mpi/${MPI_VARIANT}" 0 "Load MPI"
-   	rlRun "cmake -B ./build" 0 "CMake configure"
-   	rlRun "cmake --build ./build" 0 "CMake build"
-   	rlRun "ctest --test-dir ./build --output-on-failure" 0 "Run CTest"
-  rlPhaseEnd
+# Testing Farm needs root to stage /var/ARTIFACTS, but MPI must run unprivileged.
+if (( EUID == 0 )); then
+    if ! runuser -u nobody -- test -r "$PWD/CMakeLists.txt"; then
+        cp -R --reflink=auto . "$tmp/suite"
+        cd "$tmp/suite"
+    fi
+    chown nobody "$tmp"
+    runuser -u nobody -- env HOME="$tmp" ./ctest.sh
+    exit
+fi
 
-  rlPhaseStartCleanup
-    rlRun "popd"
-    rlRun "rm -r $tmp" 0 "Remove tmp directory"
-  rlPhaseEnd
-rlJournalEnd
+export TMPDIR="$tmp" PYTHONDONTWRITEBYTECODE=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+
+prefix=/usr
+package=wannier90-devel
+pytest_args=()
+if [[ $MPI_VARIANT != serial ]]; then
+    module load "mpi/${MPI_VARIANT}-$(uname -m)"
+    prefix=${MPI_HOME:?MPI module did not set MPI_HOME}
+    package=wannier90-${MPI_VARIANT}-devel
+    pytest_args+=(--nprocs=2)
+fi
+
+# Check what an ordinary consumer finds without supplying a package hint.
+cmake -S . -B "$tmp/build" -DWANNIER90_WITH_C=ON
+config=$(rpm -ql "$package" | grep '/Wannier90Config.cmake$')
+grep -Fx "Wannier90_DIR:PATH=${config%/*}" "$tmp/build/CMakeCache.txt"
+ctest --test-dir "$tmp/build" -R '^library-mode-test' --output-on-failure --no-tests=error
+
+# Run the regression suite once, discarding the workdirs of passing cases.
+python3 -m pytest -p no:cacheprovider -o tmp_path_retention_policy=failed \
+    --wannier90-exe="$prefix/bin/wannier90.x" \
+    --postw90-exe="$prefix/bin/postw90.x" \
+    --w90chk2chk-exe="$prefix/bin/w90chk2chk.x" "${pytest_args[@]}"
