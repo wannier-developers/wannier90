@@ -107,6 +107,16 @@ file.
 - `site_symmetry` and `symmetrize_eps` cannot be used in conjunction with the
     inner (frozen) energy window.
 
+### Closest Wannier Method Parameters
+
+<!-- markdownlint-disable MD013 -->
+{{ read_csv('docs/parameters/w90-cwf-parameters.csv', colalign=('left', 'center', 'left')) }}
+<!-- markdownlint-enable MD013 -->
+
+`seedname.win` file keywords controlling the closest Wannier method. Argument
+types are represented by, I for a integer, R for a real number, P for a
+physical value, L for a logical value and S for a text string.
+
 ### Plot Parameters
 
 <!-- markdownlint-disable MD013 -->
@@ -1031,6 +1041,103 @@ end slwf_centres
 - The target centres of all other objective Wannier functions remain
     as the centres given in the corresponding rows of the `projections`
     block.
+
+## Closest Wannier Method
+
+Following the closest Wannier method, one can obtain
+the closest Wannier functions (CWFs)
+to the initial guesses in a Hilbert space without iterative calculations,
+significantly reducing computational costs.
+For the detail of the theoretical background, see Ref. [@ozaki-prb24].
+
+A main idea of the closest Wannier method is to
+introduce a window function $w(\varepsilon)$ (See Eq. (4) in
+Ref. [@ozaki-prb24]) for the projection of the Bloch states
+    $|\psi_{n\bf{k}}\rangle$ onto trial localised orbitals
+    $|g_{n}\rangle$
+$$
+\begin{align}
+& A_{mn}^{(\bf{k})} = w(\varepsilon_{m\bf{k}}) \langle \psi_{m{\bf k}}|g_{n}\rangle,
+\\
+& w(\varepsilon) = \frac{1}{e^{(\varepsilon - \mu_{\rm max})/\sigma_{\rm max}} + 1}
++ \frac{1}{e^{(\mu_{\rm min} - \varepsilon)/\sigma_{\rm min}} + 1} - 1 + \delta.
+\end{align}
+$$
+$\mu_{\rm min}$ and $\mu_{\rm max}$ ($\mu_{\rm min} < \mu_{\rm max}$)
+represent the bottom and top of the energy window and
+$\sigma_{\rm min}$ and $\sigma_{\rm max}$ control
+the degree of smearing around $\mu_{\rm min}$ and $\mu_{\rm max}$, respectively.
+As a result of this smearing, all Bloch states are incorporated into
+the projection with specific weights, where the weight is
+particularly large inside the window
+($\mu_{\rm min} < \varepsilon_{m\bf{k}} < \mu_{\rm max}$),
+whereas it is small outside of the window.
+$\delta$ is a small constant introduced to prevent the matrix
+consisting of $A_{mn}^{(\bf{k})}$ from becoming ill-conditioned.
+
+Note that the disentanglement of bands is naturally
+taken into account by introducing a window function.
+For a full-column-rank projection matrix, the semi-unitary matrix is obtained by
+$\mathbf{U}^{(\mathbf{k})} = \mathbf{A}^{(\bf{k})}
+(\mathbf{A}^{(\bf{k}) \dagger} \mathbf{A}^{(\bf{k})})^{-1/2}$
+without iterative calculations for disentanglement of bands
+and wannierisation (`dis_num_iter = 0` and `num_iter = 0`).
+By properly choosing $\mu_{\rm min}$, $\mu_{\rm max}$,
+$\sigma_{\rm min}$, $\sigma_{\rm max}$, and $\delta$,
+one can obtain the Wannier functions _closest_ to the initial guesses in
+a Hilbert space (see Eqs. (5)~(17) in Ref. [@ozaki-prb24]).
+
+!!! note
+    It's worth noting that the CWFs can be treated as initial guesses to generate
+    a set of MLWFs by specifying parameters for disentanglement and wannierisation.
+
+### `logical :: use_cwf_method`
+
+Apply the closest Wannier window to projections read from the `.amn` file.
+The eigenvalues in the `.eig` file are required, including when the numbers of
+bands and Wannier functions are equal. Set `use_bloch_phases = false`.
+For library callers passing projection matrices directly in memory, apply the
+window to the projections before passing them to Wannier90.
+
+For PAO projections, the standalone utility `fit_cwf_parameters.py` can
+suggest window parameters from projectabilities (see [Tutorial 39](../../tutorials/tutorial_39.md)).
+Review the suggestions and set the desired values in `seedname.win`.
+Wannier90 takes its window parameters from its inputs and uses the documented
+defaults for omitted values.
+
+The default value of this parameter is `false`.
+
+### `real(kind=dp) :: cwf_mu_min`
+
+The lower bound of the energy window. Units are eV.
+
+The default is the lowest eigenvalue in the system.
+
+### `real(kind=dp) :: cwf_mu_max`
+
+The upper bound of the energy window. Units are eV.
+
+The default is the highest eigenvalue in the system.
+
+### `real(kind=dp) :: cwf_sigma_min`
+
+Smearing width for the lower bound of the energy window. Units are eV.
+At zero width, the corresponding Fermi factor is 1 for negative arguments,
+1/2 at zero, and 0 for positive arguments.
+
+The default value of this parameter is 0.0.
+
+### `real(kind=dp) :: cwf_sigma_max`
+
+Smearing width for the upper bound of the energy window. Units are eV. The same zero-width convention applies.
+
+The default value of this parameter is 1.0.
+
+### `real(kind=dp) :: cwf_delta`
+
+Dimensionless small constant to reduce ill-conditioning due to zero window weights.
+
+The default value of this parameter is $10^{-12}$.
 
 ## Post-Processing
 

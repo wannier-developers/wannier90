@@ -1,0 +1,6 @@
+profile: wannier90_wout
+runs:
+  - input: silicon.win
+    output: silicon.wout
+prepare:
+  - bunzip2: silicon.mmn.bz2

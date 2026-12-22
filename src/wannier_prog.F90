@@ -292,6 +292,7 @@ program wannier
   need_eigvals = (need_eigvals .or. common_data%output_file%write_hr)
   need_eigvals = (need_eigvals .or. common_data%output_file%write_tb)
   need_eigvals = (need_eigvals .or. ldsnt) ! disentanglement anyway requires evals
+  need_eigvals = (need_eigvals .or. (lovlp .and. common_data%cwf_parameters%use_cwf_method))
 
   if (need_eigvals) then
     allocate (eigval(nb, nk), stat=ierr)

@@ -61,6 +61,7 @@ module w90_readwrite
   public :: w90_readwrite_read_chkpt
   public :: w90_readwrite_read_chkpt_header
   public :: w90_readwrite_read_chkpt_matrices
+  public :: w90_readwrite_read_cwf_parameters
   public :: w90_readwrite_read_dis_manifold
   public :: w90_readwrite_read_distk
   public :: w90_readwrite_read_eigvals
@@ -980,6 +981,67 @@ contains
     end if
   end subroutine w90_readwrite_read_dis_manifold
 
+  subroutine w90_readwrite_read_cwf_parameters(settings, eig_found, cwf_parameters, error, comm)
+    use w90_error, only: w90_error_type, set_error_input
+    implicit none
+
+    ! arguments
+    logical, intent(in) :: eig_found
+    type(cwf_parameters_type), intent(inout) :: cwf_parameters
+    type(w90_error_type), allocatable, intent(out) :: error
+    type(w90_comm_type), intent(in) :: comm
+    type(settings_type), intent(inout) :: settings
+
+    ! local
+    logical :: found, found2
+
+    call w90_readwrite_get_keyword(settings, 'use_cwf_method', found, error, comm, &
+                                   l_value=cwf_parameters%use_cwf_method)
+    if (allocated(error)) return
+
+    call w90_readwrite_get_keyword(settings, 'cwf_mu_min', found, error, comm, &
+                                   r_value=cwf_parameters%mu_min)
+    if (allocated(error)) return
+
+    call w90_readwrite_get_keyword(settings, 'cwf_mu_max', found, error, comm, &
+                                   r_value=cwf_parameters%mu_max)
+    if (allocated(error)) return
+
+    ! eig_found check because eigenvalue reading may reset mu_min,max limits
+    if (eig_found .and. (cwf_parameters%mu_max .lt. cwf_parameters%mu_min)) then
+      call set_error_input(error, &
+                           'Error: w90_readwrite_read_cwf_parameters: check disentanglement windows (mu_max < mu_min !)', comm)
+      return
+    endif
+
+    call w90_readwrite_get_keyword(settings, 'cwf_sigma_min', found, error, comm, &
+                                   r_value=cwf_parameters%sigma_min)
+    if (allocated(error)) return
+
+    ! check smearing temperature because sigma_min must be greater than 0.0
+    if (cwf_parameters%sigma_min .lt. 0.0_dp) then
+      call set_error_input(error, &
+                           'Error: w90_readwrite_read_cwf_parameters: check smearing temperature for lower window (sigma_min < 0.0 !)', comm)
+      return
+    endif
+
+    call w90_readwrite_get_keyword(settings, 'cwf_sigma_max', found, error, comm, &
+                                   r_value=cwf_parameters%sigma_max)
+    if (allocated(error)) return
+
+    ! check smearing temperature because sigma_min must be greater than 0.0
+    if (cwf_parameters%sigma_max .lt. 0.0_dp) then
+      call set_error_input(error, &
+                           'Error: w90_readwrite_read_cwf_parameters: check smearing temperature for upper window (sigma_max < 0.0 !)', comm)
+      return
+    endif
+
+    call w90_readwrite_get_keyword(settings, 'cwf_delta', found, error, comm, &
+                                   r_value=cwf_parameters%delta)
+    if (allocated(error)) return
+
+  end subroutine w90_readwrite_read_cwf_parameters
+
   subroutine w90_readwrite_read_kmesh_data(settings, kmesh_input, error, comm)
     !! Reads finite-difference input variables:
     !!   "search_shells"
@@ -1409,6 +1471,8 @@ contains
                                                 'unit_cell_cart']
 
     character(len=*), parameter :: keywords(*) = [character(len=32) :: &
+                                                  'use_cwf_method', 'cwf_mu_min', 'cwf_mu_max', &
+                                                  'cwf_sigma_min', 'cwf_sigma_max', 'cwf_delta', &
                                                   'auto_projections', 'bands_num_points', 'bands_plot_dim', 'bands_plot_format', &
                                                'bands_plot', 'bands_plot_mode', 'calc_only_A', 'conv_noise_amp', 'conv_noise_num', &
                                                   'conv_tol', 'conv_window', 'cp_pp', 'dis_conv_tol', 'dis_conv_window', &

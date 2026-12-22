@@ -181,8 +181,9 @@ contains
   end subroutine w90_wannier90_readwrite_read_special
 
   !================================================!
-  subroutine w90_wannier90_readwrite_read(settings, band_plot, dis_control, dis_spheres, &
-                                          dis_manifold, fermi_energy_list, fermi_surface_data, &
+  subroutine w90_wannier90_readwrite_read(settings, band_plot, cwf_parameters, &
+                                          dis_control, dis_spheres, dis_manifold, &
+                                          fermi_energy_list, fermi_surface_data, &
                                           output_file, wvfn_read, wann_control, real_space_ham, &
                                           kpoint_path, w90_system, tran, print_output, wann_plot, &
                                           ws_region, real_lattice, w90_calculation, bohr, &
@@ -207,6 +208,9 @@ contains
 
     ! arguments
     type(band_plot_type), intent(inout) :: band_plot
+    ! RO
+    type(cwf_parameters_type), intent(inout) :: cwf_parameters
+    ! RO
     type(dis_control_type), intent(inout) :: dis_control
     type(dis_manifold_type), intent(inout) :: dis_manifold
     type(dis_spheres_type), intent(inout) :: dis_spheres
@@ -360,6 +364,11 @@ contains
     if (.not. (w90_calculation%transport .and. tran%read_ht)) then
       call w90_readwrite_read_dis_manifold(settings, dis_manifold, error, comm)
       if (allocated(error)) return
+
+      ! RO
+      call w90_readwrite_read_cwf_parameters(settings, .true., cwf_parameters, error, comm)
+      if (allocated(error)) return
+      ! RO
 
       call w90_wannier90_readwrite_read_disentangle(settings, dis_control, dis_spheres, num_bands, &
                                                     num_wann, bohr, error, comm)
@@ -1818,7 +1827,7 @@ contains
   end subroutine w90_wannier90_readwrite_read_constrained_centres
 
   !================================================!
-  subroutine w90_wannier90_readwrite_write(atom_data, band_plot, dis_control, dis_spheres, &
+  subroutine w90_wannier90_readwrite_write(atom_data, band_plot, cwf_parameters, dis_control, dis_spheres, &
                                            fermi_energy_list, fermi_surface_data, kpt_latt, &
                                            output_file, wvfn_read, wann_control, proj, proj_input, &
                                            real_space_ham, select_proj, kpoint_path, tran, &
@@ -1846,6 +1855,9 @@ contains
     type(band_plot_type), intent(in) :: band_plot
     type(wann_control_type), intent(in) :: wann_control
     type(wannier_data_type), intent(in) :: wannier_data
+    ! RO
+    type(cwf_parameters_type), intent(in) :: cwf_parameters
+    ! RO
     type(dis_control_type), intent(in) :: dis_control
     type(dis_spheres_type), intent(in) :: dis_spheres
     type(fermi_surface_plot_type), intent(in) :: fermi_surface_data
@@ -2149,6 +2161,19 @@ contains
             dis_spheres%first_wann, '|'
         end if
         ! GS-end
+        write (stdout, '(1x,a78)') '*----------------------------------------------------------------------------*'
+      end if
+      !
+      ! RO: Closest Wannier method
+      !
+      if (cwf_parameters%use_cwf_method .or. print_output%iprint > 2) then
+        write (stdout, '(1x,a78)') '*------------------------------ CLOSESTWANNIER ------------------------------*'
+       write (stdout, '(1x,a46,10x,L8,13x,a1)') '|  Using closest Wannier method              :', cwf_parameters%use_cwf_method, '|'
+        write (stdout, '(1x,a46,10x,F8.3,13x,a1)') '|  Lower bound of the energy window           :', cwf_parameters%mu_min, '|'
+        write (stdout, '(1x,a46,10x,F8.3,13x,a1)') '|  Upper bound of the energy window           :', cwf_parameters%mu_max, '|'
+        write (stdout, '(1x,a46,10x,F8.3,13x,a1)') '|  Smearing temperature for the lower bound   :', cwf_parameters%sigma_min, '|'
+        write (stdout, '(1x,a46,10x,F8.3,13x,a1)') '|  Smearing temperature for the upper bound   :', cwf_parameters%sigma_max, '|'
+        write (stdout, '(1x,a46,8x,ES10.3,13x,a1)') '|  Small constant to avoid ill-conditioning   :', cwf_parameters%delta, '|'
         write (stdout, '(1x,a78)') '*----------------------------------------------------------------------------*'
       end if
       !

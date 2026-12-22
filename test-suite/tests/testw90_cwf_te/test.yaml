@@ -1,0 +1,4 @@
+profile: wannier90_wout
+runs:
+  - input: Te.win
+    output: Te.wout

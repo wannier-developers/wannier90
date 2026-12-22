@@ -154,6 +154,9 @@ module w90_library
     ! See types.F90 and wannier90_types.F90 for the use and composition of the different types
     type(atom_data_type) :: atom_data
     type(band_plot_type) :: band_plot
+    ! RO
+    type(cwf_parameters_type) :: cwf_parameters
+    ! RO
     type(dis_control_type) :: dis_control
     type(dis_manifold_type) :: dis_manifold
     type(dis_spheres_type) :: dis_spheres
@@ -435,6 +438,7 @@ contains
 
     ! read all other variables; mostly simple variables can be set and/or reset
     call w90_wannier90_readwrite_read(common_data%settings, common_data%band_plot, &
+                                      common_data%cwf_parameters, &
                                       common_data%dis_control, common_data%dis_spheres, &
                                       common_data%dis_manifold, common_data%fermi_energy_list, &
                                       common_data%fermi_surface_data, common_data%output_file, &
@@ -525,6 +529,7 @@ contains
 
     ! set options corresponding to string array from .win file
     call w90_wannier90_readwrite_read(common_data%settings, common_data%band_plot, &
+                                      common_data%cwf_parameters, &
                                       common_data%dis_control, common_data%dis_spheres, &
                                       common_data%dis_manifold, common_data%fermi_energy_list, &
                                       common_data%fermi_surface_data, common_data%output_file, &
@@ -1253,8 +1258,8 @@ contains
 
     ! write simulation details
     call w90_wannier90_readwrite_write(common_data%atom_data, common_data%band_plot, &
-                                       common_data%dis_control, common_data%dis_spheres, &
-                                       common_data%fermi_energy_list, &
+                                       common_data%cwf_parameters, common_data%dis_control, &
+                                       common_data%dis_spheres, common_data%fermi_energy_list, &
                                        common_data%fermi_surface_data, common_data%kpt_latt, &
                                        common_data%output_file, common_data%wvfn_read, &
                                        common_data%wann_control, common_data%proj, &
