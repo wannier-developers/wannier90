@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the closest Wannier function method, including energy-window-weighted projections, an optional Python utility for estimating window parameters from PAO projectabilities, and two new silicon tutorials.
+
 - Test the installed Fedora packages as a regular user, verify CMake selects the expected MPI variant, and discard passing regression work directories in Testing Farm. [[#774]](https://github.com/wannier-developers/wannier90/pull/774)
 
 ## v4.0.4 (24 November 2026)
