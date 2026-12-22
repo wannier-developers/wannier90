@@ -769,6 +769,60 @@
     <required>False</required>
   </parameter>
   <parameter tool="w90">
+    <name>use_cwf_method</name>
+    <type>L</type>
+    <description>To activate closest Wannier method</description>
+    <groups>
+      <group>cwf</group>
+    </groups>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>cwf_mu_min</name>
+    <type>P</type>
+    <description>Bottom of the energy window</description>
+    <groups>
+      <group>cwf</group>
+    </groups>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>cwf_mu_max</name>
+    <type>P</type>
+    <description>Top of the energy window</description>
+    <groups>
+      <group>cwf</group>
+    </groups>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>cwf_sigma_min</name>
+    <type>P</type>
+    <description>Smearing temperature for the bottom of the energy window</description>
+    <groups>
+      <group>cwf</group>
+    </groups>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>cwf_sigma_max</name>
+    <type>P</type>
+    <description>Smearing temperature for the top of the energy window</description>
+    <groups>
+      <group>cwf</group>
+    </groups>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
+    <name>cwf_delta</name>
+    <type>R</type>
+    <description>Small constant to avoid ill-conditioning of overlap matrices</description>
+    <groups>
+      <group>cwf</group>
+    </groups>
+    <required>False</required>
+  </parameter>
+  <parameter tool="w90">
     <name>wannier_plot</name>
     <type>L</type>
     <description>Plot the WF</description>

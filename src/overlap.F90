@@ -159,7 +159,8 @@ contains
 
   !================================================!
   subroutine overlap_read(kmesh_info, select_projection, au_matrix, m_matrix_local, num_bands, &
-                          num_kpts, num_proj, num_wann, print_output, timing_level, cp_pp, &
+                          num_kpts, num_proj, num_wann, cwf_parameters, eigval, &
+                          print_output, timing_level, cp_pp, &
                           use_bloch_phases, seedname, stdout, timer, dist_k, error, comm)
     !================================================!
     !! Read the Mmn and Amn from files
@@ -168,7 +169,7 @@ contains
     !================================================!
 
     use w90_io, only: io_stopwatch_start, io_stopwatch_stop
-    use w90_types, only: kmesh_info_type, print_output_type, timer_list_type
+    use w90_types, only: kmesh_info_type, print_output_type, timer_list_type, cwf_parameters_type
     use w90_wannier90_types, only: select_projection_type
     use w90_error
 
@@ -181,6 +182,11 @@ contains
     type(timer_list_type), intent(inout) :: timer
     type(w90_comm_type), intent(in) :: comm
     type(w90_error_type), allocatable, intent(out) :: error
+
+    ! RO
+    type(cwf_parameters_type), intent(inout) :: cwf_parameters
+    real(kind=dp), pointer, intent(in) :: eigval(:, :) ! (num_bands, num_kpts)
+    ! RO
 
     integer, intent(in) :: dist_k(:)
     integer, intent(in) :: num_bands
@@ -213,6 +219,28 @@ contains
     logical :: on_root = .false.
 
     character(len=50) :: dummy
+
+    if (cwf_parameters%use_cwf_method) then
+      if (use_bloch_phases) then
+        call set_error_input(error, 'Closest Wannier method requires projections (use_bloch_phases = false)', comm)
+        return
+      end if
+      if (.not. associated(eigval)) then
+        call set_error_input(error, 'Closest Wannier method requires eigenvalues', comm)
+        return
+      end if
+      if (size(eigval, 1) /= num_bands .or. size(eigval, 2) /= num_kpts) then
+        call set_error_input(error, 'Closest Wannier method: invalid eigenvalue array dimensions', comm)
+        return
+      end if
+      ! Resolve automatic window bounds before weighting the projections.
+      if (cwf_parameters%mu_min == -huge(0.0_dp)) cwf_parameters%mu_min = minval(eigval)
+      if (cwf_parameters%mu_max == huge(0.0_dp)) cwf_parameters%mu_max = maxval(eigval)
+      if (cwf_parameters%mu_max < cwf_parameters%mu_min) then
+        call set_error_input(error, 'Closest Wannier method: cwf_mu_max < cwf_mu_min', comm)
+        return
+      end if
+    end if
 
     disentanglement = (num_bands > num_wann)
 
@@ -376,6 +404,25 @@ contains
       !call comms_bcast(au_matrix(1, 1, 1), num_bands*num_wann*num_kpts, error, comm)
       !if (allocated(error)) return
 
+      ! RO
+      if (cwf_parameters%use_cwf_method) then
+
+        ! write info about CW in output
+        if (on_root) write (stdout, '(/a)') ' Multiply window function by Amn according to the closest Wannier method : '
+        if (on_root) write (stdout, '(4(1x,a,f10.3,a/),1x,a,es12.4/)') &
+          'mu_max    = ', cwf_parameters%mu_max, ' eV', 'mu_min    = ', cwf_parameters%mu_min, ' eV', &
+          'sigma_max =', cwf_parameters%sigma_max, ' eV', 'sigma_min =', cwf_parameters%sigma_min, ' eV', &
+          'delta     =', cwf_parameters%delta
+
+        do nkp = 1, num_kpts
+          do m = 1, num_bands
+            au_matrix(m, :, nkp) = cwf_window_function(eigval(m, nkp))*au_matrix(m, :, nkp)
+          end do
+        end do
+
+      endif
+      ! RO
+
     else
       au_matrix = cmplx_0
       do n = 1, num_kpts
@@ -409,6 +456,46 @@ contains
     return
 104 call set_error_file(error, 'Error: Problem reading input file '//trim(seedname)//'.amn', comm)
     return
+
+    !if (on_root) deallocate(m_matrix_orig)
+
+    ! RO
+  contains
+    !==================================================================!
+    function cwf_window_function(e) result(f_k)
+      !==========================================================================!
+      !                                                                          !
+      ! RO: Returns the window function according to the closest Wannier method  !
+      !                                                                          !
+      !===========================================================================
+      real(kind=dp), intent(in) :: e
+      !! Energy eigenvalue
+      real(kind=dp) :: f_k
+      !! CW window function
+      f_k = cwf_fermi(e - cwf_parameters%mu_max, cwf_parameters%sigma_max) &
+            + cwf_fermi(cwf_parameters%mu_min - e, cwf_parameters%sigma_min) &
+            - 1.0_dp + cwf_parameters%delta
+    end function cwf_window_function
+
+    pure function cwf_fermi(x, sigma) result(f)
+      !! Fermi function, including its symmetric zero-smearing limit.
+      real(kind=dp), intent(in) :: x, sigma
+      real(kind=dp) :: f
+
+      if (sigma == 0.0_dp) then
+        if (x < 0.0_dp) then
+          f = 1.0_dp
+        else if (x > 0.0_dp) then
+          f = 0.0_dp
+        else
+          f = 0.5_dp
+        end if
+      else
+        f = 0.5_dp*(1.0_dp - tanh(0.5_dp*x/sigma))
+      end if
+    end function cwf_fermi
+    ! RO
+
   end subroutine overlap_read
 
   !================================================!

@@ -242,6 +242,27 @@ module w90_types
     logical, allocatable :: lwindow(:, :)
   end type dis_manifold_type
 
+  ! RO
+  ! this contains parameters which used in the closest Wannier method
+  type cwf_parameters_type
+    !!==================================================
+    !! Contains information about the parameters used in the closest Wannier method.
+    !!==================================================
+    logical :: use_cwf_method = .false.
+    !! whether to use closest Wannier method
+    real(kind=dp) :: mu_min = -huge(0.0_dp)
+    !! lower bound of the energy window
+    real(kind=dp) :: mu_max = huge(0.0_dp)
+    !! upper bound of the energy window
+    real(kind=dp) :: sigma_min = 0.0_dp
+    !! smearing temperature for the lower bound of the energy window
+    real(kind=dp) :: sigma_max = 1.0_dp
+    !! smearing temperature for the upper bound of the energy window
+    real(kind=dp) :: delta = 1.0e-12_dp
+    !! small constant to avoid ill-conditioning of overlap matrices
+  end type cwf_parameters_type
+  ! RO
+
   ! Atom sites - often used in the write_* routines
   ! hamiltonian, wannierise, plot, transport, wannier_lib
   type atom_data_type
